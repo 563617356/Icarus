@@ -76,7 +76,7 @@ enum KeySchedule {
             inputKeyMaterial: SymmetricKey(data: sharedSecret),
             salt: Data(purpose.salt.utf8),
             info: Data(purpose.info.utf8),
-            outputByteCount: purpose.outputByteCount
+            outputByteCount: KeyPurpose.outputByteCount
         )
         return key.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Data in
             Data(Array(raw))
