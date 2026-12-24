@@ -1,0 +1,132 @@
+import SwiftUI
+
+struct MessageLabView: View {
+    @State private var hexInput: String = MessageLabView.sampleHex
+    @State private var decoded: IAP2ControlMessage?
+    @State private var status: String = "点击「解析」拆分 40 40 控制消息"
+    @State private var isError = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    SectionTitle("控制消息（十六进制）")
+                    TextField("40 40 ...", text: $hexInput)
+                        .font(.system(.footnote, design: .monospaced))
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled(true)
+                        .padding(10)
+                        .background(Color.gray.opacity(0.12))
+                        .cornerRadius(8)
+
+                    HStack(spacing: 8) {
+                        Button("解析") { run() }
+                            .buttonStyle(.borderedProminent)
+                        Button("0x1D00") {
+                            hexInput = MessageLabView.messageHex(for: 0x1D00, parameters: [])
+                            run()
+                        }
+                        .buttonStyle(.bordered)
+                        Button("0x5701 示例") {
+                            hexInput = MessageLabView.wifiSampleHex
+                            run()
+                        }
+                        .buttonStyle(.bordered)
+                    }
+
+                    Text(status)
+                        .font(.footnote)
+                        .foregroundColor(isError ? .red : .secondary)
+
+                    if let message = decoded {
+                        SectionTitle("解析结果")
+                        VStack(alignment: .leading, spacing: 6) {
+                            KeyValueRow(key: "identifier", value: IAP2MessageCatalog.label(for: message.identifier))
+                            KeyValueRow(key: "参数数量", value: "\(message.parameters.count)")
+                            ForEach(Array(message.parameters.enumerated()), id: \.offset) { pair in
+                                let parameter = pair.element
+                                let name = IAP2MessageCatalog.parameterLabel(message: message.identifier, parameter: parameter.identifier) ?? "参数"
+                                KeyValueRow(key: "#\(parameter.identifier) \(name)",
+                                            value: parameter.value.isEmpty ? "（空）" : "\(Hex.encode(parameter.value))  \(MessageLabView.ascii(parameter.value))")
+                            }
+                        }
+                        .padding(10)
+                        .background(Color.gray.opacity(0.10))
+                        .cornerRadius(8)
+                    }
+
+                    SectionTitle("消息格式")
+                    CodeBlock("""
+                    0   2    0x40 0x40 魔数
+                    2   2    totalLength BE16 = 6 + Σ(4 + |value|)
+                    4   2    identifier BE16
+                    6   ...  参数 TLV：
+                               tlvLength BE16 = 4 + |value|
+                               paramID   BE16
+                               value     |value| 字节
+                    totalLength == 6 → 无参数消息（0x5000 / 0x1D02）
+                    """)
+
+                    SectionTitle("已知消息 ID")
+                    ForEach(IAP2MessageCatalog.all, id: \.identifier) { info in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(String(format: "0x%04X", info.identifier) + "  " + info.name)
+                                .font(.system(.footnote, design: .monospaced))
+                            Text(info.direction + " · " + info.note)
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+                .padding(16)
+            }
+            .navigationTitle("iAP2 控制消息")
+        }
+    }
+
+    static var sampleHex: String {
+        messageHex(for: 0x1D00, parameters: [])
+    }
+
+    static var wifiSampleHex: String {
+        let params = [
+            IAP2ControlParameter(identifier: 0, value: Data([0x00])),
+            IAP2ControlParameter(identifier: 2, value: Data("IcarusLab".utf8)),
+            IAP2ControlParameter(identifier: 3, value: Data("demo-passphrase".utf8)),
+        ]
+        return messageHex(for: 0x5701, parameters: params)
+    }
+
+    static func messageHex(for identifier: UInt16, parameters: [IAP2ControlParameter]) -> String {
+        let message = IAP2ControlMessage(identifier: identifier, parameters: parameters)
+        guard let data = try? message.encoded() else { return "" }
+        return Hex.encodeSpaced(data)
+    }
+
+    static func ascii(_ data: Data) -> String {
+        let bytes = [UInt8](data)
+        let printable = bytes.allSatisfy { $0 >= 0x20 && $0 <= 0x7E }
+        guard printable, !bytes.isEmpty else { return "" }
+        return "\"\(String(decoding: bytes, as: UTF8.self))\""
+    }
+
+    private func run() {
+        guard let bytes = Hex.decode(hexInput) else {
+            decoded = nil
+            isError = true
+            status = "十六进制输入非法"
+            return
+        }
+        do {
+            let message = try IAP2ControlMessage.decode(Data(bytes))
+            decoded = message
+            isError = false
+            status = "解析成功：共 \(bytes.count) 字节，\(message.parameters.count) 个参数"
+        } catch {
+            decoded = nil
+            isError = true
+            status = error.localizedDescription
+        }
+    }
+}

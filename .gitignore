@@ -1,0 +1,19 @@
+# build artifacts
+build/
+build-device/
+DerivedData/
+dist/
+Payload/
+*.xcodeproj/
+*.ipa
+*.zip
+*.log
+
+# macOS / Xcode
+.DS_Store
+xcuserdata/
+*.xcuserstate
+
+# Editor
+.vscode/
+.idea/
