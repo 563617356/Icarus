@@ -14,7 +14,7 @@
 
 1. 通过 `dlopen` 动态加载私有框架 `/System/Library/PrivateFrameworks/CoreAccessories.framework`，用 `NSClassFromString` / `NSSelectorFromString` + `class_getClassMethod` / `method_getTypeEncoding` 运行时核验并调用 `ACCTransportClient`；
 2. 自研 iAP2 / AirPlay 2 / 配对加密协议栈，借助 `Network.framework`、`CryptoKit`、`VideoToolbox`、`AVFAudio` 完成传输与编解码；
-3. 源码与上游项目为 **`https://github.com/Artist-x/iCarry`**（二进制内直接内含 GitHub、抖音、QQ 群与作者邮箱链接）。
+3. 源码与上游项目为 **`github.com/Artist-x/iCarry`**（二进制内另嵌有作者的社交/反馈联系链接，本文已脱敏，不列出）。
 
 符号表**完全未剥离**（44,619 个符号，其中 33,202 个属于 `iCarry` 模块），且 `LC_ENCRYPTION_INFO_64.cryptid = 0`（无 FairPlay 加密），连同 DWARF/STAB 源文件路径，可高保真还原出 199 个编译单元、26 个源码目录和 259 个 Swift 类型。
 
@@ -176,10 +176,8 @@ dlopen("/System/Library/PrivateFrameworks/CoreAccessories.framework")
 - 兼容层：`CompatibleNavigationStack`、`CompatibleChange`、`CompatibleSymbol`、`CompatibleLabeledContent`、`CompatibleShareLink`、`LegacySettingsPopover`（适配 iOS 15+ 与 iOS 26 API）。
 - 可切换主题与图标：`AppIconAuto` / `AppIconCarPlay` / `AppIconDark` / `AppIconLight` / `AppIconPurple`、`CarPlayHeroColor`、`CarPlaySettingsIcon`；`Assets.car` 内含 5 套 iconstack 与 `CarPlayStart.png` 等资源。
 - 二进制内嵌外部链接：
-  - `https://github.com/Artist-x/iCarry`
-  - `https://v.douyin.com/2FiE92xSuUY/`
-  - `https://qm.qq.com/q/sn1wAaV23C`
-  - `mailto:artist-x@qq.com`
+  - `github.com/Artist-x/iCarry`（上游开源仓库）
+  - 另有 3 条作者社交/反馈类链接（短视频主页、QQ 群邀请、作者邮箱），本文已脱敏不列出
   - 版权串：`Artist-x 2026 iCarry v...`
 
 ---
@@ -192,7 +190,7 @@ dlopen("/System/Library/PrivateFrameworks/CoreAccessories.framework")
 | 私有 API | 直接 `dlopen` `CoreAccessories.framework` 并调用 `ACCTransportClient`，属于 Apple 私有 API，版本升级极易失效；已通过签名指纹核验做兼容防护 |
 | 隐私敏感度 | 读取本机保存的 Wi-Fi 密码（FaceID 保护）、获取 SSID/本地网卡信息、麦克风录音、本地网络扫描；诊断包若未正确脱敏可能含凭据，但代码中已内置较完整的正则脱敏 |
 | 授权缺失 | 无 `com.apple.developer.carplay-video` 或任何 CarPlay 官方 entitlement；靠私有框架 + TrollStore 实现，与 Apple 官方 CarPlay 认证体系不兼容 |
-| 供应链 | 内置配件证书/私钥文件引用（`leaf-certificate.der`、`identity.pk8`、`certificate.p7b`），二进制中未发现明文 PEM 私钥；未提供服务端后门或外部 C2 域名（除上述作者社交/反馈链接外无其它 URL） |
+| 供应链 | 内置配件证书/私钥文件引用（`leaf-certificate.der`、`identity.pk8`、`certificate.p7b`），二进制中未发现明文 PEM 私钥；未提供服务端后门或外部 C2 域名（除上游仓库与已脱敏的作者社交/反馈链接外无其它 URL） |
 
 ---
 
