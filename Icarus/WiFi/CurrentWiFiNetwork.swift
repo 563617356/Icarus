@@ -1,5 +1,9 @@
 import Foundation
+#if canImport(SystemConfiguration.CaptiveNetwork)
+import SystemConfiguration.CaptiveNetwork
+#elseif canImport(SystemConfiguration)
 import SystemConfiguration
+#endif
 
 /// 本机当前 Wi‑Fi 名称。
 ///
@@ -32,6 +36,7 @@ import SystemConfiguration
 enum CurrentWiFiNetwork {
     /// 硬编码接口名 **`en0`**（未遍历 `CNCopySupportedInterfaces()`），键为 `kCNNetworkInfoKeySSID`。
     static func name() -> String? {
+#if canImport(SystemConfiguration.CaptiveNetwork)
         guard let info = CNCopyCurrentNetworkInfo("en0" as CFString) as? [String: Any] else {
             return nil
         }
@@ -39,5 +44,9 @@ enum CurrentWiFiNetwork {
             return nil
         }
         return ssid
+#else
+        // 当前 SDK 未导出 CaptiveNetwork 子模块时无法读取 SSID（按 nil 处理，交由手动录入降级）。
+        return nil
+#endif
     }
 }
