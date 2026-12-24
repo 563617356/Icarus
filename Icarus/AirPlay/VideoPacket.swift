@@ -106,8 +106,8 @@ enum VideoFrameDecryptor {
         } catch {
             throw AirPlayVideoError.malformed("nonce 必须为 12 字节")
         }
-        let box = ChaChaPoly.SealedBox(nonce: chachaNonce, ciphertext: ciphertext, tag: tag)
         do {
+            let box = try ChaChaPoly.SealedBox(nonce: chachaNonce, ciphertext: ciphertext, tag: tag)
             return try ChaChaPoly.open(box, using: SymmetricKey(data: key), authenticating: header)
         } catch {
             throw AirPlayVideoError.authenticationFailed

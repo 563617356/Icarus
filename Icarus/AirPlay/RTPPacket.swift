@@ -122,7 +122,12 @@ struct AudioPacketDecryptor {
         } catch {
             throw AudioCryptoError.nonceLength(nonce.count)
         }
-        let box = ChaChaPoly.SealedBox(nonce: chachaNonce, ciphertext: ciphertext, tag: tag)
+        let box: ChaChaPoly.SealedBox
+        do {
+            box = try ChaChaPoly.SealedBox(nonce: chachaNonce, ciphertext: ciphertext, tag: tag)
+        } catch {
+            throw AudioCryptoError.bodyTooShort(body.count)
+        }
         let plaintext: Data
         do {
             plaintext = try ChaChaPoly.open(box, using: SymmetricKey(data: key), authenticating: header)

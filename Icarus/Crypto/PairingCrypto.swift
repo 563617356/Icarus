@@ -52,8 +52,8 @@ enum PairingMessageCrypto {
         }
         let ciphertext = message.prefix(message.count - tagLength)
         let tag = message.suffix(tagLength)
-        let box = ChaChaPoly.SealedBox(nonce: nonce, ciphertext: ciphertext, tag: tag)
         do {
+            let box = try ChaChaPoly.SealedBox(nonce: nonce, ciphertext: ciphertext, tag: tag)
             return try ChaChaPoly.open(box, using: key)
         } catch {
             throw PairingCryptoError.authenticationFailed

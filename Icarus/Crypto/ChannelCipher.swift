@@ -108,7 +108,12 @@ struct ChannelCipher {
         let ciphertext = Data(bytes[2..<(2 + declared)])
         let tag = Data(bytes[(bytes.count - Self.tagLength)...])
         let nonce = try Self.makeNonce(counter: readCounter)
-        let box = ChaChaPoly.SealedBox(nonce: nonce, ciphertext: ciphertext, tag: tag)
+        let box: ChaChaPoly.SealedBox
+        do {
+            box = try ChaChaPoly.SealedBox(nonce: nonce, ciphertext: ciphertext, tag: tag)
+        } catch {
+            throw ChannelCipherError.malformed("密文 / tag 长度非法")
+        }
         let plaintext: Data
         do {
             plaintext = try ChaChaPoly.open(box, using: SymmetricKey(data: readKey))
