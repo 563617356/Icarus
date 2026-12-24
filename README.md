@@ -10,6 +10,7 @@ Icarus 不包含原版二进制、资源文件或私有框架调用，只把可�
 | 帧解析 | 输入 hex → 解析 iAP2 链路帧（`FF 5A` 头 / control / 序列 / 双校验和 / 链路参数） |
 | 控制消息 | 输入 hex → 拆分 `40 40` 控制消息与参数 TLV；展示已证实的消息 ID 目录 |
 | 加密通道 | 输入共享密钥 → HKDF-SHA512 派生 → ChaChaPoly `seal → open` 往返；展示 10 组 salt/info |
+| Wi-Fi | 读取当前 SSID（只读名称）、手动保存/选择/删除 Wi‑Fi 档案（钥匙串单条目归档）、iAP2 `0x5700 → 0x5701` 凭证交换状态机实验 |
 | 关于 | 逆向结论、已实现项、未纳入项与免责声明 |
 
 ## 云编译（未签名 IPA）
@@ -40,9 +41,12 @@ Icarus/
 ├── Protocol/   IAP2Frame.swift, IAP2Link.swift, IAP2ControlMessage.swift, IAP2MessageCatalog.swift
 ├── Crypto/     Hex.swift, TLV8.swift, KeySchedule.swift, ChannelCipher.swift, PairingCrypto.swift
 ├── AirPlay/    RTSPRequest.swift, VideoPacket.swift, RTPPacket.swift, HIDTouch.swift
-└── UI/         FrameLabView.swift, MessageLabView.swift, CipherLabView.swift, AboutView.swift
+├── WiFi/       CurrentWiFiNetwork.swift, WiFiConfigurationValidation.swift,
+│               SavedWiFiArchive.swift, WiFiConfigurationStore.swift, IAP2WiFiInformationExchange.swift
+└── UI/         FrameLabView.swift, MessageLabView.swift, CipherLabView.swift, WiFiLabView.swift, AboutView.swift
 docs/
 ├── PROTOCOL_BLUEPRINT.md   协议逆向蓝皮书（逐指令证据）
+├── WIFI_MODULE.md          Wi‑Fi 模块：0x5700/0x5701 状态机 + 钥匙串归档规则
 └── APP_ANALYSIS.md         应用画像与 Mach-O / Swift 元数据逆向
 ```
 
@@ -99,9 +103,9 @@ docs/
 
 ## 实现边界
 
-已实现且逐指令核对：帧编解码 / 链路参数 / 控制消息 / 控制流 / TLV8 / HKDF / 通道 cipher / 配对 nonce 与加解密 / RTSP 解析 / 视频头解析 / RTP / HID 描述符。
+已实现且逐指令核对：帧编解码 / 链路参数 / 控制消息 / 控制流 / TLV8 / HKDF / 通道 cipher / 配对 nonce 与加解密 / RTSP 解析 / 视频头解析 / RTP / HID 描述符 / **Wi‑Fi 模块**（`CNCopyCurrentNetworkInfo` 只读名称、`0x5700→0x5701` 状态机与严格参数校验、钥匙串单条目 JSON 归档 `network-archive-v2` 与旧格式迁移）。详见 `docs/WIFI_MODULE.md`。
 
-未纳入（需要设备或尚未坐实）：`CoreAccessories` 私有框架桥接、MFi SAP 的 AES-128-CTR 与证书库、SRP-6a 大数模幂、视频帧 nonce 的 12 字节拼装（`VideoFrameDecryptor.open` 要求调用方显式传入）、`0x1D01` 参数树逐字段取值、音频 nonce 精确构造。
+未纳入（需要设备或尚未坐实）：`CoreAccessories` 私有框架桥接、MFi SAP 的 AES-128-CTR 与证书库、SRP-6a 大数模幂、视频帧 nonce 的 12 字节拼装（`VideoFrameDecryptor.open` 要求调用方显式传入）、`0x1D01` 参数树逐字段取值、音频 nonce 精确构造、对端 iPhone 的真实 `0x5701` 响应与系统共享弹窗（需真机联调）。
 
 ## 免责声明
 

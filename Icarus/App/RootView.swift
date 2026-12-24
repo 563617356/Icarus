@@ -9,6 +9,8 @@ struct RootView: View {
                 .tabItem { Label("控制消息", systemImage: "list.bullet.rectangle") }
             CipherLabView()
                 .tabItem { Label("加密通道", systemImage: "lock") }
+            WiFiLabView()
+                .tabItem { Label("Wi-Fi", systemImage: "wifi") }
             AboutView()
                 .tabItem { Label("关于", systemImage: "info.circle") }
         }

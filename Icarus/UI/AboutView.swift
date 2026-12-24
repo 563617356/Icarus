@@ -23,6 +23,11 @@ struct AboutView: View {
                     • 视频包解码器（128B 头）与参数化 ChaChaPoly 解封
                     • 音频 RTP 解析 + ChaChaPoly 解封/封装 + 防重放
                     • HID 触摸报告 5 字节布局 + 完整报告描述符（36B 前缀 + X/Y + C0 C0）
+                    • WiFi 模块：CurrentWiFiNetwork（CNCopyCurrentNetworkInfo("en0") 只读名称）
+                    • WiFi 模块：WiFiConfigurationValidation（名称 1–32B / 密码 8–64B）
+                    • WiFi 模块：SavedWiFiArchive（JSON 归档 + 旧 [String:String] 迁移）
+                    • WiFi 模块：WiFiConfigurationStore（钥匙串单条目 network-archive-v2）
+                    • WiFi 模块：IAP2WiFiInformationExchange（0x5700/0x5701 状态机 + 明文擦除）
                     """)
 
                     SectionTitle("未纳入（需要设备/私有框架或尚未逐字节坐实）")
@@ -32,6 +37,8 @@ struct AboutView: View {
                     • 视频帧 nonce 的具体字节拼装（当前要求调用方显式提供 12 字节 nonce）
                     • 识别上报 0x1D01 的参数树逐字段取值
                     • 音频 RTP 解密 nonce 的精确构造规则
+                    • 对端 iPhone 的真实 0x5701 响应 / 系统共享弹窗（需真机联调；本工程只做本地状态机与样例解析）
+                    • CNCopyCurrentNetworkInfo 在缺少 wifi-info entitlement 的签名下可能返回 nil（需真机确认）
                     """)
 
                     SectionTitle("逆向依据")
