@@ -192,28 +192,43 @@ mov  w9,#-0x59 ; sub w8,w9,w8 ; strb w8,[x0,#0x28]   → 头校验
 | `0x4300` | iPhone→iCarry | CarPlay 可用性（wired/wireless） | 见 §6.2 | `IAP2CarPlayStartup.availability` @0x1000a09b4 |
 | `0x4301` | iCarry→iPhone | CarPlay 启动请求 | 地址/端口/设备标识/无线/兼容性提示/公钥… | `IAP2CarPlayStartup.request` @0x1000a9600 区段 `mov w0,#0x4301` |
 
-### 3.5 识别上报 `0x1D01` 的参数树（`IAP2IdentificationProfile.message` @0x1000a7538，102 KB）
+### 3.5 识别上报 `0x1D01`（`IAP2IdentificationProfile.message` @0x1000a7538）— 已逐字段还原
 
-`IAP2IdentificationProfile`：`serialNumber, accessoryName, requestsNowPlayingUpdates, requestsWiFiInformation, probesCarPlayStartup, bluetoothIdentifier`
+`IAP2IdentificationProfile` 6 字段（反射元数据）：`serialNumber, accessoryName, requestsNowPlayingUpdates, requestsWiFiInformation, probesCarPlayStartup, bluetoothIdentifier`（偏移 0x00 / 0x10 / 0x20 / 0x21 / 0x22 / 0x28）。
 
-构造调用点（`bl 0x100006dd4` 为 `IAP2ControlMessage.Parameter(identifier:value:)` 薄封装）共 21 处，顶层参数 ID 集合（`mov w0,#…` 直接读出）：
+**顶层 `IAP2ControlMessage(identifier: 0x1D01, parameters:)` —— 13 个基础参数（按构建顺序）：**
 
-```
-0x0000  组 A（名称/设备信息嵌套组，内部再含子参数 0x0000/0x0002/0x0003/0x0004/0x0006/0x0007/0x0008/0x0009/0x0010）
-0x0002  空值占位
-0x0003  数据型属性
-0x0004  空值占位
-0x0006  字符串属性
-0x0007  字符串属性
-0x0008  字符串属性
-0x0009  字符串属性
-0x0010  二进制属性
-0x0011  组 B（内部含 0x0000/0x0002/0x0004 + 子组 + 0x0018）
-0x0018  属性
-+ 末尾整体 identifier = 0x1D01
-```
+| # | paramID | 值 | 证据 |
+|---|---|---|---|
+| 0 | `0x00` | 文本 `accessoryName`（`self+0x10`） | `ldp x1,x2,[x8,#0x10]` @0x1000a7988 |
+| 1 | `0x01` | 文本 `"iCarry-Prototype"` | 常量字面量 @0x1002074c0（count 16） |
+| 2 | `0x02` | 文本 `"iCarry Development"` | 常量字面量 @0x1002074e0（count 18） |
+| 3 | `0x03` | 文本 `serialNumber`（`self+0x00`） | `ldp x1,x2,[x8]` @0x1000a7a5c |
+| 4 | `0x04` | 文本 `"0.1.0"` | small-string `0x30_2e312e30`、count 5 |
+| 5 | `0x05` | 文本 `"1.0"` | small-string `0x00302e31`、count 3 |
+| 6 | `0x06` | 字节串列表 A：`AA01 AA03` +（nowPlaying → `5000 5002`）+（wifi → `5700`）+（carplay → `4301`） | 静态 `[UInt8]` 对象 @0x10029ff00 / 0x1002a0118 / 0x1002a00e8 / 0x1002a00b8，`Data` 逐段 append |
+| 7 | `0x07` | 字节串列表 B：`AA00 AA02 AA04 AA05` +（nowPlaying → `5001`）+（wifi → `5701`）+（carplay → `4300`） | 静态 `[UInt8]` @0x10029ff30 / 0x1002a0088 / 0x1002a0058 / 0x1002a0028 |
+| 8 | `0x08` | 固定 1 字节 `00` | 静态 `[UInt8]` @0x10029ff60 |
+| 9 | `0x09` | 固定 2 字节 `00 00` | 静态 `[UInt8]` @0x10029ff90 |
+| 10 | `0x0C` | 文本 `"en"` | small-string `0x6e65`、count 2 |
+| 11 | `0x0D` | 文本 `"en"` | 同上 |
+| 12 | `0x10` | 嵌套组「软件传输」（见下） | 组数据 = 嵌套消息 `encoded().dropFirst(6)` |
 
-说明：`Parameter` 的 `value` 同为字节串；组 A / 组 B 的 `value` 是嵌套构造的「子 TLV 集合」（同一批 0/2/3/4… 的 ID 反复出现），即 iAP2 的**分组参数**（group parameter）——组内再编码 `len/id/value` 结构。这与 `IAP2IdentificationProfile` 的 6 个字段 + `configuredIdentificationName`、`accessoryName`、`serialNumber` 等字符串（cstrings）对应。由于组内逐字段字符串拼装较长，本报告给出实证的 ID 树与分组关系，未逐字节展开每个字符串常量。
+**嵌套分组参数**（组值 = `IAP2ControlMessage(identifier: 0, parameters: 子参数).encoded()` 去掉 6 字节消息头，`Data.dropFirst(6)` @0x100037708）：
+
+| 外层 ID | 何时出现 | 子参数 |
+|---|---|---|
+| `0x10` | 总是 | `0:[00 00]`、`1:"iCarry Software Transport"`（@0x1002074a0）、`2:空`；`probesCarPlayStartup` 为真时再追加 `3:[01]`、`4:空`（`ldrb w25,[x20,#0x22]; tbz` @0x1000a7668） |
+| `0x11` | `bluetoothIdentifier` 非空 | `0:[00 02]`、`1:"iCarry Bluetooth Transport"`（@0x100207520）、`2:空`、`3:Data(6 字节蓝牙地址)` |
+| `0x18` | `probesCarPlayStartup` 为真 | `0:[00 03]`、`1:"iCarry Wi-Fi Transport"`（@0x100207500）、`2:空`、`4:空`（**没有 3**） |
+
+**文本参数编码 `text(_ id: UInt16, _ value: String)` @0x1000a96f4：**
+- `value` = `UTF-8 字节 + 0x00`（先 `Data(string.utf8)`，再追加静态 `[0x00]` @0x1002a0218，`append(contentsOf:)` @0x1001ff77c）；
+- 校验失败一律 `IAP2Identification.Failure.invalidProfile`（tag 3）：空串（`cbz x24`）、含 NUL 字节（`contains(where: $0 == 0)`，谓词 @0x1000a19b8）、UTF-8 长度 > `0x80`（`cmp x24,#0x80; b.gt`）。
+
+**蓝牙地址解析**（`@0x1000a8b1c–0x1000a8e60`）：`split(separator: ":", omittingEmptySubsequences: false)`（分隔符 `0x3A`，`maxSplits = Int.max`）→ 必须恰 6 段、每段 UTF-8 长度 2 → 逐段 `UInt8(_:radix: 16)`(@0x10007e7f4) → 6 字节；不满足 → `invalidProfile`。
+
+**默认值**：`VehicleText.defaultName` 全局变量 @0x10021d448 = small-string `"iCarry"`。
 
 ### 3.6 NowPlaying 订阅 `0x5000`（@0x1000b0e1c）
 
@@ -514,7 +529,7 @@ payload: 跳过 CSRC/扩展/裁剪 padding 后的剩余
 | 项 | 置信度 | 说明 |
 |---|---|---|
 | 帧格式、校验、控制消息 TLV、WiFi 参数 ID、视频头布局、RTP 解析、TLV8、nonce 构造、HKDF 常量、ChaChaPoly 帧式 | **高（指令级证实）** | 逐条 `mov/ldr/strb` 与调用目标核对 |
-| `0x1D01` 参数树逐字段语义 | 中 | 顶层/子层 paramId 已从 `mov w0,#imm` 读出；组内每个字符串字段与具体 ID 的映射需进一步逐常量追踪（字符串拼装跨 100+ 基本块） |
+| `0x1D01` 参数树逐字段取值 | **高（逐指令）** | 13 基础参数（含 6/7 能力字节列表全部静态 `[UInt8]` 对象实测）、3 个嵌套组 0x10/0x11/0x18 逐子参数、文本 = UTF‑8+NUL、蓝牙地址 6×2 hex；`IAP2Identification.receive` 状态机与 `targeting(endpoint)` 未实现 |
 | `0x5000` 两个分组的 attribute ID 列表 | **高（实测）** | 静态对象字节直读：组 0 `[0,1,4,6,12]`（@0x1002a0538）、组 1 `[0,2,7,16]`（@0x1002a0570）；组值 = 嵌套 `encoded().dropFirst(6)` |
 | `0x4301` 启动请求各参数 ID | 中 | 已核实顶层 id 0/1/2/3/4/5 与 `text(maximum:)` 的 0x20/0x80/0x2d、嵌套消息 id 2、常量 `509.11`（id 5）；wireless / compatibilityHints / includesWiredAddress 分支未逐字节展开 |
 | SRP `modulus_WZ` / `generator_WZ` | **高（实测）** | N = 768 字符十六进制串 @0x100206ed0（RFC 5054 3072-bit）；g = 静态 `[UInt8]` 唯一元素 `0x05` @0x10029f220 |

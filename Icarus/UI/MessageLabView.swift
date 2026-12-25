@@ -45,6 +45,11 @@ struct MessageLabView: View {
                             run()
                         }
                         .buttonStyle(.bordered)
+                        Button("0x1D01 识别") {
+                            hexInput = MessageLabView.identificationSampleHex
+                            run()
+                        }
+                        .buttonStyle(.bordered)
                     }
 
                     Text(status)
@@ -124,6 +129,21 @@ struct MessageLabView: View {
             IAP2ControlParameter(identifier: 1, value: Data([0x00])),
         ]
         return messageHex(for: 0x4300, parameters: params)
+    }
+
+    /// 0x1D01 识别上报：由 `IAP2IdentificationProfile.message()` 现算出的真实编码
+    /// （3 个布尔全开 + 蓝牙地址，覆盖全部 15 个参数：13 基础 + 0x11 + 0x18）。
+    static var identificationSampleHex: String {
+        let profile = IAP2IdentificationProfile(
+            serialNumber: "IC24-0001",
+            accessoryName: "Icarus",
+            requestsNowPlayingUpdates: true,
+            requestsWiFiInformation: true,
+            probesCarPlayStartup: true,
+            bluetoothIdentifier: "01:02:03:04:05:06"
+        )
+        guard let message = try? profile.message(), let data = try? message.encoded() else { return "" }
+        return Hex.encodeSpaced(data)
     }
 
     static func messageHex(for identifier: UInt16, parameters: [IAP2ControlParameter]) -> String {

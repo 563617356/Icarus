@@ -15,7 +15,7 @@ enum IAP2MessageCatalog {
         IAP2MessageInfo(identifier: 0x1D00, name: "RequestIdentification", direction: "主机 → 配件",
                         note: "请求识别信息；无参数（totalLength = 6）。"),
         IAP2MessageInfo(identifier: 0x1D01, name: "IdentificationInformation", direction: "配件 → 主机",
-                        note: "识别上报；顶层参数 0,2,3,4,6,7,8,9,0x10,0x11,0x18，部分为嵌套分组。"),
+                        note: "识别上报。13 个基础参数：0 名称 / 1 型号 / 2 配置名 / 3 序列号 / 4 固件 / 5 硬件 / 6-7 消息 ID 字节列表 / 8-9 固定字节 / 12-13 语言 / 0x10 传输组；可选 0x11 蓝牙组、0x18 Wi‑Fi 传输组。文本值 = UTF‑8 + NUL。"),
         IAP2MessageInfo(identifier: 0x1D02, name: "IdentificationAccepted", direction: "主机 → 配件",
                         note: "识别被接受；无参数。"),
         IAP2MessageInfo(identifier: 0x1D03, name: "IdentificationRejected", direction: "主机 → 配件",
@@ -68,6 +68,25 @@ enum IAP2MessageCatalog {
             case 3: return "deviceIdentifier（≤45B）"
             case 4: return "receiverPublicKey"
             case 5: return "常量 \"509.11\""
+            default: return nil
+            }
+        case 0x1D01:
+            switch parameter {
+            case 0: return "accessoryName（文本）"
+            case 1: return "型号（\"iCarry-Prototype\"）"
+            case 2: return "配置名（\"iCarry Development\"）"
+            case 3: return "serialNumber（文本）"
+            case 4: return "固件版本（\"0.1.0\"）"
+            case 5: return "硬件版本（\"1.0\"）"
+            case 6: return "消息 ID 列表 A"
+            case 7: return "消息 ID 列表 B"
+            case 8: return "固定字节 00"
+            case 9: return "固定字节 00 00"
+            case 0x0C: return "语言（\"en\"）"
+            case 0x0D: return "语言（\"en\"）"
+            case 0x10: return "软件传输组（嵌套）"
+            case 0x11: return "蓝牙传输组（嵌套）"
+            case 0x18: return "Wi‑Fi 传输组（嵌套）"
             default: return nil
             }
         case 0x5000:

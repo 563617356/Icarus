@@ -39,7 +39,7 @@ xcodebuild -project Icarus.xcodeproj -scheme Icarus -configuration Release \
 Icarus/
 ├── App/        IcarusApp.swift, RootView.swift
 ├── Protocol/   IAP2Frame.swift, IAP2Link.swift, IAP2ControlMessage.swift, IAP2MessageCatalog.swift,
-│               NowPlayingSubscription.swift, IAP2CarPlayStartup.swift
+│               NowPlayingSubscription.swift, IAP2CarPlayStartup.swift, IAP2IdentificationProfile.swift
 ├── Crypto/     Hex.swift, TLV8.swift, KeySchedule.swift, ChannelCipher.swift, PairingCrypto.swift,
 │               AESCounterMode.swift, SRPGroup.swift, AccessoryIdentityArchive.swift
 ├── Transport/  CoreAccessoriesProbe.swift
@@ -106,15 +106,17 @@ docs/
 
 **0x4300 CarPlay 可用性**（`IAP2CarPlayStartup.availability(from:)`）：参数 ID 不可重复；参数 0 → `wired`、参数 1 → `wireless`（值必须恰为 1 字节且 ≤ 1，缺失为 nil）。
 
+**0x1D01 识别上报**（`IAP2IdentificationProfile.message()`）：13 个基础参数（`0` 名称、`1` "iCarry-Prototype"、`2` "iCarry Development"、`3` 序列号、`4` "0.1.0"、`5` "1.0"、`6`/`7` 能力消息 ID 字节列表、`8` `00`、`9` `00 00`、`0x0C`/`0x0D` "en"、`0x10` 软件传输组）；`0x11` 蓝牙组（蓝牙地址 `XX:XX:XX:XX:XX:XX` 6 字节）与 `0x18` Wi‑Fi 传输组（`probesCarPlayStartup`）为可选追加。文本参数 = `UTF-8 + 0x00`，非空、无 NUL、≤ 128 字节；组值 = 嵌套 `IAP2ControlMessage(identifier: 0, …).encoded().dropFirst(6)`。列表 A = `AA01 AA03` +（nowPlaying `5000 5002`）（wifi `5700`）（carplay `4301`）；列表 B = `AA00 AA02 AA04 AA05` +（nowPlaying `5001`）（wifi `5701`）（carplay `4300`）。
+
 **MFi 身份归档**（`AccessoryIdentityArchive`）：`version` / `privateKeyDER` / `certificatePKCS7` / `validationLeafDER`；`encodedForStorage()` = `PropertyListEncoder` 二进制 plist；`decode(_:)` 限定 `1…0x20000` 字节，`bplist00` 前缀走 plist 解码、否则 JSON；`validated()` 要求 `version == 1`、私钥 `1…0x1000`、validationLeaf `1…0x4000`。
 
 **AirPlay 接收端**：`POST /command RTSP/1.0` + 二进制 plist；视频包 = 128 字节头（`[0..3]` payloadLen LE32、`[4]` type 0…5、`[8..15]` timestamp LE64）+ payload，ChaChaPoly AAD = 整段头； **视频帧 nonce** = `00 00 00 00 ‖ counter LE64`（`VideoFrameDecryptor{key, counter, invalidated}`：counter 每次成功 `+= 1`，`== UInt64.max` 或任一校验/解密失败 → `invalidated` 永久失败，AAD = 128B 头，ciphertext = `body.dropLast(16)`、tag = `body.suffix(16)`）；**音频 RTP** = 标准 RTP 头（12B）+ `ciphertext ‖ tag16 ‖ nonceTail8`，`nonce = 00 00 00 00 ‖ nonceTail8`、AAD = `header.dropFirst(4)`（即 timestamp BE32 ‖ 00 00 00 00），`AudioPacketDecryptor{key, acceptedNonces}` 以 nonce 去重防重放，`AudioPacketSealer{key, nonce, sequence, timestamp}` 生成 `[0x80, payloadType, seq BE16, ts BE32, 00 00 00 00]` 并递增三字段（payload ≤ 0x1000、`samples != 0`、payloadType bit7 必须为 0）；HID 触摸报告 5 字节 + 描述符（36B 前缀 + X/Y 逻辑最大值 + `C0 C0`）。
 
 ## 实现边界
 
-已实现且逐指令核对：帧编解码 / 链路参数 / 控制消息 / 控制流 / TLV8 / HKDF / 通道 cipher / 配对 nonce 与加解密 / 0x5000 订阅构造 / 0x4300 可用性解析 / SRP-6a 群常量（N、g=5）/ AES-128-CTR（`CCCrypt` ECB 单块生成密钥流，计数器字段拼装为中置信度）/ RTSP 解析 / 视频帧（128B 头 + nonce = `00000000‖counter_LE64` + invalidated 语义）/ 音频 RTP（8B nonceTail、AAD = header.dropFirst(4)、nonce 去重、sealer 状态机）/ HID 描述符 / **Wi‑Fi 模块**（`CNCopyCurrentNetworkInfo` 只读名称、`0x5700→0x5701` 状态机与严格参数校验、钥匙串单条目 JSON 归档 `network-archive-v2` 与旧格式迁移）/ `CoreAccessoriesProbe`（`+[ICPCoreAccessoriesProbe inspect]` 1:1：框架加载探测 + 6 个诊断键，仅探测不调用私有 API）/ `AccessoryIdentityArchive`（4 字段 Codable、二进制 plist 编码、`bplist00`·JSON 双解码、版本与尺寸自检）。详见 `docs/WIFI_MODULE.md`。
+已实现且逐指令核对：帧编解码 / 链路参数 / 控制消息 / 控制流 / TLV8 / HKDF / 通道 cipher / 配对 nonce 与加解密 / 0x5000 订阅构造 / 0x4300 可用性解析 / 0x1D01 识别上报（逐字段：3 个嵌套组 + 能力列表 + 蓝牙地址解析）/ SRP-6a 群常量（N、g=5）/ AES-128-CTR（`CCCrypt` ECB 单块生成密钥流，计数器字段拼装为中置信度）/ RTSP 解析 / 视频帧（128B 头 + nonce = `00000000‖counter_LE64` + invalidated 语义）/ 音频 RTP（8B nonceTail、AAD = header.dropFirst(4)、nonce 去重、sealer 状态机）/ HID 描述符 / **Wi‑Fi 模块**（`CNCopyCurrentNetworkInfo` 只读名称、`0x5700→0x5701` 状态机与严格参数校验、钥匙串单条目 JSON 归档 `network-archive-v2` 与旧格式迁移）/ `CoreAccessoriesProbe`（`+[ICPCoreAccessoriesProbe inspect]` 1:1：框架加载探测 + 6 个诊断键，仅探测不调用私有 API）/ `AccessoryIdentityArchive`（4 字段 Codable、二进制 plist 编码、`bplist00`·JSON 双解码、版本与尺寸自检）。详见 `docs/WIFI_MODULE.md`。
 
-未纳入（需要设备或尚未坐实）：`ACCTransportClient` 实际连接/收发桥接、MFi SAP 完整响应、`OfflineAccessoryIdentity`（SecKey/SecCertificate 校验与签名）、SRP-6a 大数模幂（原版 `PairingIntegerMath.calculate` 通过 `dlopen(NULL)` + `dlsym` 调用 CoreCrypto 私有 `CCBigNum*` 符号，未移植）、`0x1D01` 参数树逐字段取值、`0x4301` 启动请求中 wireless / compatibilityHints / includesWiredAddress 分支（已核实参数 0/1/2/3/4/5 与常量 `509.11`）、对端 iPhone 的真实 `0x5701` 响应与系统共享弹窗（需真机联调）。
+未纳入（需要设备或尚未坐实）：`ACCTransportClient` 实际连接/收发桥接、MFi SAP 完整响应、`OfflineAccessoryIdentity`（SecKey/SecCertificate 校验与签名）、SRP-6a 大数模幂（原版 `PairingIntegerMath.calculate` 通过 `dlopen(NULL)` + `dlsym` 调用 CoreCrypto 私有 `CCBigNum*` 符号，未移植）、`0x1D01` 的 `IAP2Identification.receive` 状态机与 `targeting(endpoint)`（依赖未建模的 `RemoteReceiverEndpoint`）、`0x4301` 启动请求中 wireless / compatibilityHints / includesWiredAddress 分支（已核实参数 0/1/2/3/4/5 与常量 `509.11`）、对端 iPhone 的真实 `0x5701` 响应与系统共享弹窗（需真机联调）。
 
 ## 免责声明
 
