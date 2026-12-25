@@ -33,12 +33,14 @@ struct AboutView: View {
                     • WiFi 模块：WiFiConfigurationStore（钥匙串单条目 network-archive-v2）
                     • WiFi 模块：IAP2WiFiInformationExchange（0x5700/0x5701 状态机 + 明文擦除）
                     • CoreAccessoriesProbe（+[ICPCoreAccessoriesProbe inspect] 1:1：框架加载探测 + 6 个诊断键）
+                    • AccessoryIdentityArchive（4 字段 Codable，二进制 plist 编码 / bplist00·JSON 双解码 / 版本与尺寸自检）
                     """)
 
                     SectionTitle("未纳入（需要设备/私有框架或尚未逐字节坐实）")
                     CodeBlock("""
                     • CoreAccessories 传输桥接（ACCTransportClient 实际连接/收发私有方法调用）
-                    • MFi SAP 完整响应（证书链/签名）与 SRP-6a 大数模幂（运行时 dlopen CCBigNum* 私有符号，未移植）
+                    • MFi SAP 完整响应（证书链/签名）、OfflineAccessoryIdentity（SecKey/SecCertificate 校验与签名）
+                    • SRP-6a 大数模幂（原版运行时 dlopen/dlsym 调 CoreCrypto CCBigNum* 私有符号，未移植；群常量已固化）
                     • 0x1D01 识别上报的参数树逐字段取值（顶层 ID 已列出，组内字符串映射未逐一展开）
                     • 0x4301 启动请求的 wireless / compatibilityHints / includesWiredAddress 分支逐字节展开
                     • 对端 iPhone 的真实 0x5701 响应 / 系统共享弹窗（需真机联调；本工程只做本地状态机与样例解析）
