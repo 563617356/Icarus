@@ -1,19 +1,24 @@
 import Foundation
 
-/// iAP2 识别（Identification）状态机相关常量与失败枚举。
+/// 识别状态机（`IAP2Identification` @0x1000a9f04）。
 ///
 /// 反射元数据：
 /// - `IAP2Identification fields(2): state, rejectedFields`
 /// - `IAP2Identification.State fields(4): awaitingRequest, awaitingResult, accepted, rejected`
+///   （`RawRepresentable` 字符串 rawValue，raw 值经 `0x1000a9d50` 拼装确认：`"awaitingRequest"` /
+///   `"awaitingResult"` / `"accepted"` / `"rejected"`，`String`+`Codable`）
 /// - `IAP2Identification.Failure fields(4): unauthenticated, unexpectedMessage, malformedResult, invalidProfile`
-enum IAP2Identification {
-    static let requestIdentifier: UInt16 = 0x1D00
-    static let reportIdentifier: UInt16 = 0x1D01
-    static let acceptedIdentifier: UInt16 = 0x1D02
-    static let rejectedIdentifier: UInt16 = 0x1D03
+struct IAP2Identification {
+    enum State: String, Codable, Equatable, Hashable {
+        case awaitingRequest
+        case awaitingResult
+        case accepted
+        case rejected
+    }
 
     /// `Failure` tag 0…3 与字段顺序一致（`unauthenticated`, `unexpectedMessage`, `malformedResult`, `invalidProfile`）。
-    enum Failure: Error, LocalizedError, Equatable {
+    /// 文案逐字节来自 `errorDescription` @0x1000a9e90 的 4 个字符串常量。
+    enum Failure: Error, LocalizedError, Equatable, Hashable {
         case unauthenticated
         case unexpectedMessage
         case malformedResult
@@ -22,14 +27,87 @@ enum IAP2Identification {
         var errorDescription: String? {
             switch self {
             case .unauthenticated:
-                return "识别前必须先完成链路认证"
+                return "配件身份认证尚未通过，不能提交识别信息。"
             case .unexpectedMessage:
-                return "识别状态机收到了意外消息"
+                return "配件识别消息顺序不符合当前会话状态。"
             case .malformedResult:
-                return "0x1D02/0x1D03 结果消息格式错误"
+                return "系统识别结果的参数格式无效。"
             case .invalidProfile:
-                return "识别配置字段非法（文本超长/空/含 NUL，或蓝牙地址不是 6 组 2 位十六进制）"
+                return "本地配件识别字段无效。"
             }
+        }
+    }
+
+    static let requestIdentifier: UInt16 = 0x1D00
+    static let reportIdentifier: UInt16 = 0x1D01
+    static let acceptedIdentifier: UInt16 = 0x1D02
+    static let rejectedIdentifier: UInt16 = 0x1D03
+
+    var state: State
+    var rejectedFields: [UInt16]
+
+    /// `IAP2Identification.init()` @0x1000aa200：`state = 0`（awaitingRequest）、`rejectedFields = []`（空数组单例）。
+    init() {
+        state = .awaitingRequest
+        rejectedFields = []
+    }
+
+    /// `IAP2Identification.receive(_:authenticated:profile:) throws -> IAP2ControlMessage?` @0x1000a9f04（764 字节）。
+    ///
+    /// 逐指令：
+    /// 1. `tbz w2,#0 → Failure.unauthenticated`（tag 0）：认证未通过时**无条件**先抛，不看消息 ID；
+    /// 2. 取 `identifier = w0 & 0xFFFF`，`parameters` 数组指针在 `x1`（`[x1,#0x10]` = 数组 count）；
+    /// 3. `0x1D00`（识别请求）：
+    ///    - `[x20] == 0`（state 必须 awaitingRequest），否则 `unexpectedMessage`（tag 1）；
+    ///    - `parameters.count == 0`，否则 `unexpectedMessage`；
+    ///    - 调 `profile.message()` 构造 `0x1D01` 上报；抛出时原样透传（`cbnz x21 → ret`）；
+    ///    - 成功：`state = awaitingResult(1)`，返回该 `0x1D01` 消息（x0 = identifier `0x1D01`、x1 = 参数数组）；
+    /// 4. `0x1D02`（接受）：
+    ///    - state 必须 `awaitingResult(1)`，否则 `unexpectedMessage`；
+    ///    - `parameters.count == 0`，否则 `malformedResult`（tag 2）；
+    ///    - `state = accepted(2)`，返回 `nil`（x0 = x1 = 0）；
+    /// 5. `0x1D03`（拒绝）：
+    ///    - state 必须 `awaitingResult(1)`，否则 `unexpectedMessage`；
+    ///    - 逐个校验参数 `value` 的 `Data` 计数为 0（Data 表示三分支：inline 计数字节 bits48–55 == 0；
+    ///      inline 两半之差为 0；large 的 `[storage+0x10] == [storage+0x18]`），否则 `malformedResult`；
+    ///    - 收集参数 `identifier` 列表并做去重校验（`Set(ids).count == ids.count`，否则 `malformedResult`）；
+    ///    - `rejectedFields = ids`，`state = rejected(3)`，返回 `nil`；
+    /// 6. 其它任何 identifier（含 0x1D01 自身）→ `unexpectedMessage`。
+    mutating func receive(_ message: IAP2ControlMessage,
+                          authenticated: Bool,
+                          profile: IAP2IdentificationProfile) throws -> IAP2ControlMessage? {
+        guard authenticated else { throw Failure.unauthenticated }
+
+        switch message.identifier {
+        case Self.requestIdentifier:
+            guard state == .awaitingRequest, message.parameters.isEmpty else {
+                throw Failure.unexpectedMessage
+            }
+            let report = try profile.message()
+            state = .awaitingResult
+            return report
+
+        case Self.acceptedIdentifier:
+            guard state == .awaitingResult else { throw Failure.unexpectedMessage }
+            guard message.parameters.isEmpty else { throw Failure.malformedResult }
+            state = .accepted
+            return nil
+
+        case Self.rejectedIdentifier:
+            guard state == .awaitingResult else { throw Failure.unexpectedMessage }
+            guard message.parameters.allSatisfy({ $0.value.isEmpty }) else {
+                throw Failure.malformedResult
+            }
+            let identifiers = message.parameters.map { $0.identifier }
+            guard Set(identifiers).count == identifiers.count else {
+                throw Failure.malformedResult
+            }
+            rejectedFields = identifiers
+            state = .rejected
+            return nil
+
+        default:
+            throw Failure.unexpectedMessage
         }
     }
 }

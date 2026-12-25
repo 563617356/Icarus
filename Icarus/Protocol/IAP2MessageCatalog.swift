@@ -13,13 +13,13 @@ struct IAP2MessageInfo: Equatable {
 enum IAP2MessageCatalog {
     static let all: [IAP2MessageInfo] = [
         IAP2MessageInfo(identifier: 0x1D00, name: "RequestIdentification", direction: "主机 → 配件",
-                        note: "请求识别信息；无参数（totalLength = 6）。"),
+                        note: "请求识别信息；必须 0 参数（totalLength = 6）。仅 state==awaitingRequest 时接受（否则 unexpectedMessage）；成功后回 0x1D01 并转 awaitingResult。"),
         IAP2MessageInfo(identifier: 0x1D01, name: "IdentificationInformation", direction: "配件 → 主机",
                         note: "识别上报。13 个基础参数：0 名称 / 1 型号 / 2 配置名 / 3 序列号 / 4 固件 / 5 硬件 / 6-7 消息 ID 字节列表 / 8-9 固定字节 / 12-13 语言 / 0x10 传输组；可选 0x11 蓝牙组、0x18 Wi‑Fi 传输组。文本值 = UTF‑8 + NUL。"),
         IAP2MessageInfo(identifier: 0x1D02, name: "IdentificationAccepted", direction: "主机 → 配件",
-                        note: "识别被接受；无参数。"),
+                        note: "识别被接受；必须 0 参数且 state==awaitingResult（否则 unexpectedMessage / malformedResult）；state → accepted。"),
         IAP2MessageInfo(identifier: 0x1D03, name: "IdentificationRejected", direction: "主机 → 配件",
-                        note: "识别被拒绝。"),
+                        note: "识别被拒绝；参数 = 被拒字段：每个 value 必须为空 Data、identifier 不可重复（否则 malformedResult）；state → rejected 并记录 rejectedFields（UInt16 列表）。"),
         IAP2MessageInfo(identifier: 0xAA04, name: "AuthenticationFailed", direction: "双向",
                         note: "认证失败。"),
         IAP2MessageInfo(identifier: 0xAA05, name: "AuthenticationSucceeded", direction: "双向",

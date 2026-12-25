@@ -4,6 +4,7 @@ struct MessageLabView: View {
     @State private var hexInput: String = MessageLabView.sampleHex
     @State private var decoded: IAP2ControlMessage?
     @State private var status: String = "点击「解析」拆分 40 40 控制消息"
+    @State private var identificationStatus: String = "识别状态机：0x1D00 请求 → 0x1D01 上报 → 0x1D02 接受 / 0x1D03 拒绝"
     @State private var isError = false
 
     var body: some View {
@@ -51,6 +52,17 @@ struct MessageLabView: View {
                         }
                         .buttonStyle(.bordered)
                     }
+
+                    HStack(spacing: 8) {
+                        Button("识别 1D00→1D02") { runIdentificationAccepted() }
+                            .buttonStyle(.bordered)
+                        Button("识别 1D00→1D03") { runIdentificationRejected() }
+                            .buttonStyle(.bordered)
+                    }
+
+                    Text(identificationStatus)
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
 
                     Text(status)
                         .font(.footnote)
@@ -157,6 +169,42 @@ struct MessageLabView: View {
         let printable = bytes.allSatisfy { $0 >= 0x20 && $0 <= 0x7E }
         guard printable, !bytes.isEmpty else { return "" }
         return "\"\(String(decoding: bytes, as: UTF8.self))\""
+    }
+
+    private func runIdentificationAccepted() {
+        var machine = IAP2Identification()
+        let profile = MessageLabView.identificationProfile()
+        do {
+            let request = IAP2ControlMessage(identifier: IAP2Identification.requestIdentifier)
+            let report = try machine.receive(request, authenticated: true, profile: profile)
+            let accepted = IAP2ControlMessage(identifier: IAP2Identification.acceptedIdentifier)
+            _ = try machine.receive(accepted, authenticated: true, profile: profile)
+            let reply = report.map { "0x" + String(format: "%04X", $0.identifier) + "（\($0.parameters.count) 参数）" } ?? "nil"
+            identificationStatus = "识别 0x1D00 → 回包 \(reply) → 0x1D02 → state=\(machine.state.rawValue)，rejectedFields=\(machine.rejectedFields)"
+        } catch {
+            identificationStatus = "识别状态机失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func runIdentificationRejected() {
+        var machine = IAP2Identification()
+        let profile = MessageLabView.identificationProfile()
+        do {
+            _ = try machine.receive(IAP2ControlMessage(identifier: IAP2Identification.requestIdentifier),
+                                    authenticated: true, profile: profile)
+            let rejected = IAP2ControlMessage(identifier: IAP2Identification.rejectedIdentifier, parameters: [
+                IAP2ControlParameter(identifier: 4),
+                IAP2ControlParameter(identifier: 0x10),
+            ])
+            _ = try machine.receive(rejected, authenticated: true, profile: profile)
+            identificationStatus = "识别 0x1D03 → state=\(machine.state.rawValue)，rejectedFields=\(machine.rejectedFields)"
+        } catch {
+            identificationStatus = "识别状态机失败：\(error.localizedDescription)"
+        }
+    }
+
+    static func identificationProfile() -> IAP2IdentificationProfile {
+        IAP2IdentificationProfile(serialNumber: "IC24-0001", accessoryName: "Icarus")
     }
 
     private func run() {

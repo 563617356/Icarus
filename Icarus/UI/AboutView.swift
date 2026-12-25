@@ -18,6 +18,7 @@ struct AboutView: View {
                     • 0x5000 NowPlaying 订阅构造（两组属性 [0,1,4,6,12] / [0,2,7,16]）
                     • 0x4300 CarPlay 可用性解析（参数 0/1 → wired/wireless，ID 去重与取值校验）
                     • 0x1D01 识别上报（IAP2IdentificationProfile.message：13 基础参数 + 嵌套组 0x10/0x11/0x18、文本 = UTF‑8 + NUL、消息 ID 列表）
+                    • 0x1D00/1D02/1D03 识别状态机（IAP2Identification.receive：先认证、0x1D00→回 0x1D01→awaitingResult、0x1D02 accepted、0x1D03 空值+ID 去重校验→rejected 记录 rejectedFields）
                     • TLV8 编解码（0xFF 续片合并 + 同类型重复检查）
                     • HKDF-SHA512 10 组密钥派生表（salt/info 全部来自二进制常量）
                     • ControlChannelCipher：ChaChaPoly 线帧 + 计数器 nonce
@@ -42,7 +43,7 @@ struct AboutView: View {
                     • CoreAccessories 传输桥接（ACCTransportClient 实际连接/收发私有方法调用）
                     • MFi SAP 完整响应（证书链/签名）、OfflineAccessoryIdentity（SecKey/SecCertificate 校验与签名）
                     • SRP-6a 大数模幂（原版运行时 dlopen/dlsym 调 CoreCrypto CCBigNum* 私有符号，未移植；群常量已固化）
-                    • 0x1D01 的 IAP2Identification.receive 状态机 / IAP2IdentificationProfile.targeting(endpoint)（依赖 RemoteReceiverEndpoint 未建模）
+                    • IAP2IdentificationProfile.targeting(endpoint)（依赖 RemoteReceiverEndpoint 未建模）
                     • 0x4301 启动请求的 wireless / compatibilityHints / includesWiredAddress 分支逐字节展开
                     • 对端 iPhone 的真实 0x5701 响应 / 系统共享弹窗（需真机联调；本工程只做本地状态机与样例解析）
                     • CNCopyCurrentNetworkInfo 在缺少 wifi-info entitlement 的签名下可能返回 nil（需真机确认）

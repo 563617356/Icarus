@@ -353,17 +353,42 @@ mov  w9,#-0x59 ; sub w8,w9,w8 ; strb w8,[x0,#0x28]   → 头校验
 
 ## 6. 识别、CarPlay 启动与 Wi-Fi 凭证交换
 
-### 6.1 识别状态机（`IAP2Identification` @0x1000a9f04）
+### 6.1 识别状态机（`IAP2Identification.receive` @0x1000a9f04，764 字节）
+
+结构（反射元数据）：`IAP2Identification{state: State, rejectedFields: [UInt16]}`，`init()` @0x1000aa200 置 `state = awaitingRequest(0)`、`rejectedFields = []`。
+`State` 字符串 rawValue（@0x1000a9d50 拼装）：`awaitingRequest`(0) / `awaitingResult`(1) / `accepted`(2) / `rejected`(3)。
 
 ```
 state: awaitingRequest(0) → awaitingResult(1) → accepted(2) / rejected(3)
-失败: unauthenticated / unexpectedMessage / malformedResult / invalidProfile
+失败: unauthenticated(tag0) / unexpectedMessage(tag1) / malformedResult(tag2) / invalidProfile(tag3)
 ```
-- 必须先完成链路认证（参数 `authenticated` 为假直接抛 `unauthenticated`）；
-- `awaitingRequest` 且收到 `0x1D00`（0 参数）→ 调 `IAP2IdentificationProfile.message()` 发出 `0x1D01`，转 `awaitingResult`；
-- `awaitingResult` 且收到 `0x1D02`（0 参数）→ `accepted`；
-- `awaitingResult` 且收到 `0x1D03` → `rejected`，把参数里的 UInt16 列表记入 `rejectedFields`，供上层修正后重发；
-- 其它任何消息 → `unexpectedMessage`。
+
+函数签名 `mutating func receive(_ message: IAP2ControlMessage, authenticated: Bool, profile: IAP2IdentificationProfile) throws -> IAP2ControlMessage?`（`self` 在 `x20`；`x0`=identifier、`x1`=parameters 数组、`w2`=authenticated、`x3`=profile）。
+
+逐指令：
+1. `tbz w2, #0 → unauthenticated`：认证未通过时**无条件先抛**，不看消息 ID；
+2. 取 `identifier = w0 & 0xFFFF`，`parameters.count = [x1, #0x10]`（数组缓冲 count 偏移 0x10；元素 0x18 字节 = identifier@+0x20、Data@+0x28）；
+3. **`0x1D00`（识别请求）**：
+   - `state == 0`（awaitingRequest）否则 `unexpectedMessage`（`ldrb w8,[x20]; cbnz`）；
+   - `parameters.count == 0` 否则 `unexpectedMessage`；
+   - 调 `profile.message()`（@0x1000a7538）；若抛出则错误透传（swifterror `x21 != 0`）；
+   - 成功：`state = 1`（awaitingResult），**返回该 `0x1D01` 消息**（调用方 `EndpointSession` 把它入队发回）；
+4. **`0x1D02`（识别接受）**：
+   - `state == 1` 否则 `unexpectedMessage`；
+   - `parameters.count == 0` 否则 `malformedResult`；
+   - `state = 2`（accepted），返回 `nil`；
+5. **`0x1D03`（识别拒绝）**：
+   - `state == 1` 否则 `unexpectedMessage`；
+   - 每个参数 `value` 的 `Data` 必须**计数为 0（空 Data）**，否则 `malformedResult`：其校验为编译期内联的 `Data` 三分支表示判断（@0x1000aa038–0x1000aa088：inline tag0 取 `word1` bits48–55 计数字节 == 0；tag1 判 `high32 == sext32(low32)`；tag2 判 `[storage+0x10] == [storage+0x18]`）；
+   - 收集所有参数 `identifier` 为 `[UInt16]`，再经 `Set(ids)` 去重（`Set.init` 特化 @0x10004443c）比较计数，重复 → `malformedResult`；
+   - 通过后 `rejectedFields = ids`（重建的 `[UInt16]`），`state = 3`（rejected），返回 `nil`；
+6. **其它任何 identifier（含 `0x1D01` 本身）→ `unexpectedMessage`**。
+
+失败对应 `LocalizedError.errorDescription`（@0x1000a9e90，按 tag 选串）：
+- tag0 `unauthenticated`：`配件身份认证尚未通过，不能提交识别信息。`
+- tag1 `unexpectedMessage`：`配件识别消息顺序不符合当前会话状态。`
+- tag2 `malformedResult`：`系统识别结果的参数格式无效。`
+- tag3 `invalidProfile`：`本地配件识别字段无效。`
 
 ### 6.2 CarPlay 启动（`IAP2CarPlayStartup`）
 
@@ -529,7 +554,8 @@ payload: 跳过 CSRC/扩展/裁剪 padding 后的剩余
 | 项 | 置信度 | 说明 |
 |---|---|---|
 | 帧格式、校验、控制消息 TLV、WiFi 参数 ID、视频头布局、RTP 解析、TLV8、nonce 构造、HKDF 常量、ChaChaPoly 帧式 | **高（指令级证实）** | 逐条 `mov/ldr/strb` 与调用目标核对 |
-| `0x1D01` 参数树逐字段取值 | **高（逐指令）** | 13 基础参数（含 6/7 能力字节列表全部静态 `[UInt8]` 对象实测）、3 个嵌套组 0x10/0x11/0x18 逐子参数、文本 = UTF‑8+NUL、蓝牙地址 6×2 hex；`IAP2Identification.receive` 状态机与 `targeting(endpoint)` 未实现 |
+| `0x1D01` 参数树逐字段取值 | **高（逐指令）** | 13 基础参数（含 6/7 能力字节列表全部静态 `[UInt8]` 对象实测）、3 个嵌套组 0x10/0x11/0x18 逐子参数、文本 = UTF‑8+NUL、蓝牙地址 6×2 hex |
+| `IAP2Identification.receive` 状态机 | **高（逐指令）** | 认证前置 / 0x1D00→0x1D01+awaitingResult / 0x1D02→accepted（0 参数）/ 0x1D03→rejected（值必须空 Data + ID 集合去重）/ 其它→unexpectedMessage；四条错误文案逐字节一致；`targeting(endpoint)` 仍未实现 |
 | `0x5000` 两个分组的 attribute ID 列表 | **高（实测）** | 静态对象字节直读：组 0 `[0,1,4,6,12]`（@0x1002a0538）、组 1 `[0,2,7,16]`（@0x1002a0570）；组值 = 嵌套 `encoded().dropFirst(6)` |
 | `0x4301` 启动请求各参数 ID | 中 | 已核实顶层 id 0/1/2/3/4/5 与 `text(maximum:)` 的 0x20/0x80/0x2d、嵌套消息 id 2、常量 `509.11`（id 5）；wireless / compatibilityHints / includesWiredAddress 分支未逐字节展开 |
 | SRP `modulus_WZ` / `generator_WZ` | **高（实测）** | N = 768 字符十六进制串 @0x100206ed0（RFC 5054 3072-bit）；g = 静态 `[UInt8]` 唯一元素 `0x05` @0x10029f220 |
