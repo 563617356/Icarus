@@ -138,7 +138,7 @@ CurrentWiFiNetwork.name() → connectionCredentials(currentNetwork:) → 0x4301 
 
 | 项 | 原版 | Icarus 实现 | 理由 |
 | --- | --- | --- | --- |
-| `WiFiConfigurationValidation` 字符谓词 | 两个谓词函数（`0x1000a19b8` / `0x1000b5764`）逐字符过滤，字符集未逐位还原 | 可打印 ASCII（`0x20…0x7E`） | 长度规则（1–32 / 8–64）已由 `cmp` 立即数证实，字符集只到「有过滤」这一层 |
+| `WiFiConfigurationValidation` 字符谓词 | 两个谓词函数（`0x1000a19b8` / `0x1000b5764`）逐字符过滤：名称/8…63 字节分支 → 可打印 ASCII（`0x20…0x7E`）；64 字节分支 → 十六进制字符 `0-9A-Fa-f`（`allSatisfy` 谓词 @0x1000b554c） | 可打印 ASCII / 十六进制 | 长度规则（名称 1–32、密码 8…63 或 **恰为 64**）由 `cmp` 立即数证实；字符集精确边界为中置信度 |
 | JSON 日期策略 | `dateEncodingStrategy` 显式设置（具体值未取） | 编解码统一 `.iso8601` | 自洽往返；与旧版数据无关 |
 | `version` 当前值 | 未逐字节核对 | `2`（对齐 `network-archive-v2`） | 见逆向报告置信度表 |
 | `migrating` 中校验失败的旧条目 | 旧路径异常传播未完全展开 | 跳过该条，不阻断迁移 | 避免一条坏记录让整个归档不可用 |

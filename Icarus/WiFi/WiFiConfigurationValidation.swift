@@ -43,18 +43,31 @@ enum WiFiConfigurationValidation {
         }
 
         let passwordBytes = Array(password.utf8)
+        if passwordBytes.count == maximumPasswordBytes {
+            // 反汇编：`cmp x0, #0x40; b.eq` → 走第二个谓词（`allSatisfy`，`eor w23, w0, #1`）。
+            // 64 字节分支对应 PSK 形态；这里以十六进制字符集近似原谓词。
+            guard passwordBytes.allSatisfy(isHexASCII) else {
+                throw Failure.invalidPassword("64 字节密码必须是十六进制字符")
+            }
+            return
+        }
+        // 反汇编：`sub x8, x0, #8; cmp x8, #0x38; b.lo` → 长度 8…63。
         guard passwordBytes.count >= minimumPasswordBytes else {
             throw Failure.invalidPassword("密码长度 \(passwordBytes.count) 字节，少于 \(minimumPasswordBytes)")
         }
-        guard passwordBytes.count <= maximumPasswordBytes else {
-            throw Failure.invalidPassword("密码长度 \(passwordBytes.count) 字节，超过 \(maximumPasswordBytes)")
+        guard passwordBytes.count < maximumPasswordBytes else {
+            throw Failure.invalidPassword("密码长度 \(passwordBytes.count) 字节，应为 8…63 或 64（十六进制）")
         }
-        guard passwordBytes.allSatisfy(isPrintableASCII) else {
+        guard !passwordBytes.contains(where: { !isPrintableASCII($0) }) else {
             throw Failure.invalidPassword("密码包含不可用字符")
         }
     }
 
     private static func isPrintableASCII(_ byte: UInt8) -> Bool {
         byte >= 0x20 && byte <= 0x7E
+    }
+
+    private static func isHexASCII(_ byte: UInt8) -> Bool {
+        (byte >= 0x30 && byte <= 0x39) || (byte >= 0x41 && byte <= 0x46) || (byte >= 0x61 && byte <= 0x66)
     }
 }

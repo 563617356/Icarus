@@ -9,7 +9,7 @@ struct WiFiLabView: View {
 
     @State private var nameInput: String = ""
     @State private var passwordInput: String = ""
-    @State private var statusMessage: String = "名称 1–32 字节，密码 8–64 字节；仅保存到本 App 的钥匙串。"
+    @State private var statusMessage: String = "名称 1–32 字节；密码 8–63 字节可打印 ASCII，或 64 位十六进制；仅保存到本 App 的钥匙串。"
     @State private var statusIsError = false
     @State private var currentNetwork: String?
     @State private var didProbeNetwork = false
@@ -69,7 +69,7 @@ struct WiFiLabView: View {
                 .padding(10)
                 .background(Color.gray.opacity(0.12))
                 .cornerRadius(8)
-            TextField("Wi-Fi 密码（8–64 字节）", text: $passwordInput)
+            TextField("Wi-Fi 密码（8–63 字节 / 64 位 hex）", text: $passwordInput)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled(true)
                 .padding(10)

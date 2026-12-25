@@ -265,10 +265,11 @@ mov  w9,#-0x59 ; sub w8,w9,w8 ; strb w8,[x0,#0x28]   → 头校验
 
 | 项 | 值 | 证据 |
 |---|---|---|
-| 素数 N | 3072-bit RFC 3526 Group 15 MODP（字符串常量 `FFFFFFFFFFFFFFFFC90FDAA2…A93AD2CAFFFFFFFF`，`0x100206ec0` 起注入 `SRPPairSetup.modulus_WZ` 前 0x20 处作为 Swift 字符串） | cstrings + `modulus_WZ` @0x100079318 |
-| 生成元 g | 5（HomeKit 3072-bit 组标准配对的 SRP 生成元；`generator_WZ` @0x100079734 由静态数组构造） | `generator_WZ` |
+| 素数 N | 3072-bit RFC 5054/3526 群素数，**768 个十六进制字符**（`__cstring 0x100206ed0`，Swift 静态字符串 count=`0x300`，逐字节读出 `FFFF…FFFF C90FDAA2… A93AD2CA FFFFFFFF`；紧邻 `awaitingClientProof` 之后） | `modulus_WZ` @0x100079318 + 常量串实测 |
+| 生成元 g | **5**（静态 `[UInt8]` 对象 @0x10029f200：count=1 @+0x10、元素 `05` @+0x20；`generator_WZ` 转 `Data` 后写入缓存 @0x1002c3100） | `generator_WZ` @0x100079734 + 静态数据实测 |
+| 大数运算 | `PairingIntegerMath.calculate(_:_:modulus:)` @0x10006dd2c：三个入参均为 `Data`，必须非空且 ≤ `0x200` 字节（否则 `invalidInput`）；`dlopen(NULL, RTLD_NOW)` 后 `dlsym` 私有 `CCCreateBigNum` / `CCBigNumFromData` / `CCBigNumFree` / `CCBigNumByteCount` / `CCBigNumToData` / `CCBigNumAdd` / `CCBigNumMod`；`Operation{power, product, sum}`（tag 0/1/2）分别 → `CCBigNumModExp` / `CCBigNumMulMod` / `CCBigNumAdd + CCBigNumMod`；结果按 `CCBigNumByteCount` ≤ `0x200` 分配 `Data` 并 `CCBigNumToData`；失败 `Failure{operationFailed, invalidInput, unavailable}` | `calculate` @0x10006dd2c、`numberL_` @0x10006e89c、`emptyL_` @0x10006eb4c |
 | 哈希 | SHA-512（`CryptoKit.SHA512`，`derivedKey(salt:info:)`、`padded()`） | `SRPPairSetup` 成员符号 |
-| 计算 | RFC 5054 附录 SRP-6a：`x = SHA512(salt ‖ SHA512(username ‖ ":" ‖ password))`，`v = g^x mod N`，`A = g^a`，`B = k*v + g^b`，`u = SHA512(A ‖ B)`，`S = (A·v^u)^b mod N`，`K = SHA512(S)`；大数由 `PairingIntegerMath`（`power / product / sum / mod`）完成 | `SRPPairSetup.pin/verify` @0x1000797e4 / 0x10007ac98 |
+| 计算 | RFC 5054 附录 SRP-6a：`x = SHA512(salt ‖ SHA512(username ‖ ":" ‖ password))`，`v = g^x mod N`，`A = g^a`，`B = k*v + g^b`，`u = SHA512(A ‖ B)`，`S = (A·v^u)^b mod N`，`K = SHA512(S)`；大数由 `PairingIntegerMath.calculate` 经 CoreCrypto `CCBigNum*` 完成（见上） | `SRPPairSetup.pin/verify` @0x1000797e4 / 0x10007ac98 |
 | Pin | `SRPPairSetup.pin(salt:privateValue:)`（配对码/随机 salt 生成 verifier） | 符号 `V3pin4salt12privateValue` |
 
 ### 4.4 密钥派生表（HKDF-SHA512，输出 32 字节）
@@ -410,14 +411,17 @@ Content-Length: <n>\r\n
 ```
 - 解码器要求缓冲 ≥ 0x80 且 ≥ 0x80 + payloadLen；缓冲上限 `0x800100`（8 MiB + 256 B）；超出报 `tooLarge`；
 - `VideoFrameDecryptor.open(header:body:)`：
-  - `header.count == 0x80` 否则报错（`Failure` 首字节 `malformed`）；
-  - `nonce = ChaChaPoly.Nonce(data: <12 字节，由 header 字段派生>)`（`Nonce.init(data:)` @0x100145a3c）；
-  - `ciphertext = body.dropLast(16)`，`tag = body.suffix(16)`；
-  - `ChaChaPoly.open(SealedBox(nonce,ciphertext,tag), using: videoOutputKey, authenticating: header)`；
+  - `VideoFrameDecryptor{key: SymmetricKey, counter: UInt64, invalidated: Bool}`（反射元数据字段顺序），`init(key:)` 置 `counter = 0, invalidated = false`；
+  - `open(header:body:)` 逐指令：`invalidated` 为真 → `Failure.invalidated`；`header.count == 0x80`（否则 `malformed`）；`body.count >= 0x10`（否则 `malformed`）；`counter != UInt64.max`（`cmn x9,#1; b.eq malformed`）；
+  - **nonce = `00 00 00 00 ‖ counter_LE64`**（4 个零字节来自内联 4 字节常量 @0x100217ac0，后 8 字节为 counter 内存表示，经 `Data.append(contentsOf:)` 拼成 12 字节后 `ChaChaPoly.Nonce(data:)` @0x100201348）；
+  - `ciphertext = body.dropLast(16)`，`tag = body.suffix(16)`，`SealedBox(nonce:ciphertext:tag:)` @0x100201378；
+  - `ChaChaPoly.open(box, using: key, authenticating: header)` @0x100201324；成功 `counter += 1`；**任一失败置 `invalidated = true` 并重抛**，此后恒报 `invalidated`。
   - 输出 H.264 访问单元，交 `H264AccessUnit` / `AVCDecoderConfiguration` 解析，再进 `H264VideoRenderer`（`configure` @0x1001f0f00）。
 - `AirPlayVideoPacketDecoder.Packet{header, type, timestamp, payload}`。
 
 ### 7.4 音频 RTP（`AudioRTPPacket.init(data:)` @0x100039a94 / `AudioPacketSealer.seal` @0x1000378c8 / `AudioPacketDecryptor.open` @0x100036108）
+
+摘要：`packet = RTP头(12B) ‖ ciphertext ‖ tag(16B) ‖ nonceTail(8B)`；`nonce = 00000000 ‖ nonceTail`；AAD = `header.dropFirst(4)`；解密侧按 nonce 去重防重放。
 
 RTP 头解析（逐条与指令对应）：
 ```
@@ -433,8 +437,14 @@ byte8-11: SSRC     BE32
 payload: 跳过 CSRC/扩展/裁剪 padding 后的剩余
 ```
 - `AudioRTPPacket{marker, payloadType, sequence, timestamp, synchronizationSource, header, payload}`；
-- `AudioPacketDecryptor{key, acceptedNonces}`：对 payload 做 ChaChaPoly 解密（`ciphertext=dropLast(16)`、`tag=suffix(16)`、`nonce=Nonce(data: 12B)`），并把 nonce 记入 `acceptedNonces` 防重放（重复 → `Failure.duplicate`；不支持的帧式 → `unsupportedFraming`）；
-- `AudioPacketSealer{key, nonce, sequence, timestamp}`：`seal(samples:payloadType:)` 构造 RTP 头（V=2、marker/payloadType、递增 seq/固定时间戳步进）并 ChaChaPoly 封装，`Failure.exhausted / invalidPacket`；
+- `AudioPacketDecryptor{key: SymmetricKey, acceptedNonces: Set<Data>}`：`open(_ packet:)` 逐指令 —— `header.count == 12` 且 `header[0] == 0x80` 且 `payload.count >= 25`（1 + tag16 + nonceTail8，否则 `unsupportedFraming`）；
+  `nonce = 00 00 00 00 ‖ payload.suffix(8)`；`nonce ∈ acceptedNonces` → `Failure.duplicate`；`body = payload.dropLast(8)`，`ciphertext = body.dropLast(16)`，`tag = body.suffix(16)`；
+  `ChaChaPoly.open(SealedBox(...), using: key, authenticating: header.dropFirst(4))`；成功后 `acceptedNonces.insert(nonce)`；
+- `AudioPacketSealer{key: SymmetricKey, nonce: UInt64, sequence: UInt16, timestamp: UInt32}`：`seal(payload:samples:payloadType:)` ——
+  `nonce == UInt64.max` → `Failure.exhausted`；`payload.count > 0x1000`、`samples == 0`、`payloadType & 0x80 != 0` → `Failure.invalidPacket`；
+  `header = [0x80, payloadType, sequence BE16, timestamp BE32, 00 00 00 00]`；`nonceData = 00000000 ‖ nonce_LE64`；
+  `ChaChaPoly.seal(payload, using: key, nonce:, authenticating: header.dropFirst(4))`；输出 `header ‖ ciphertext ‖ tag ‖ nonceData.suffix(8)`；
+  成功 `nonce += 1`、`sequence += 1`、`timestamp += samples`（`add w8,w9,w8`）
 - 音频会话配置：`AudioSetupShape{type, format, samplesPerPacket, compressionType, audioType, hasSharedKey, configurationAccepted, connectionIdentifierKind, hasReturnPort}`、`AudioStreamConfiguration{summary, returnPort, connectionID}`（`Summary{type, format, samplesPerPacket, sampleRate, channels, audioType}`）；
 - 音频回放：`ReceiverAudioChannel`（`input, inputKey, inputTask, inputConnection, inputSealer, output, decryptor, listeners, peers, ready, timeout`），`AudioPlaybackStatistics` / `AudioPlaybackTimeline` 统计丢包、重缓冲、抖动。
 
@@ -505,9 +515,12 @@ payload: 跳过 CSRC/扩展/裁剪 padding 后的剩余
 |---|---|---|
 | 帧格式、校验、控制消息 TLV、WiFi 参数 ID、视频头布局、RTP 解析、TLV8、nonce 构造、HKDF 常量、ChaChaPoly 帧式 | **高（指令级证实）** | 逐条 `mov/ldr/strb` 与调用目标核对 |
 | `0x1D01` 参数树逐字段语义 | 中 | 顶层/子层 paramId 已从 `mov w0,#imm` 读出；组内每个字符串字段与具体 ID 的映射需进一步逐常量追踪（字符串拼装跨 100+ 基本块） |
-| `0x5000` 两个分组的 attribute ID 列表 | 中 | ID 来自运行时静态数组（`__data 0x1002a0538/0x1002a0570`），值在 BSS 初始化后才可读 |
-| `0x4301` 启动请求各参数 ID | 中 | 已证实 identifier 与 `Address/Port/DeviceIdentifier/Wireless/CompatibilityHints/ReceiverPublicKey` 入参；参数 ID 由 `Parameter.init` 逐处 `mov w0,#imm` 传入，未逐一枚举 |
-| SRP `generator_WZ` 字节内容 | 中 | 静态数组在 `__bss`，按 HomeKit 3072-bit 组标准取 `g=5` |
+| `0x5000` 两个分组的 attribute ID 列表 | **高（实测）** | 静态对象字节直读：组 0 `[0,1,4,6,12]`（@0x1002a0538）、组 1 `[0,2,7,16]`（@0x1002a0570）；组值 = 嵌套 `encoded().dropFirst(6)` |
+| `0x4301` 启动请求各参数 ID | 中 | 已核实顶层 id 0/1/2/3/4/5 与 `text(maximum:)` 的 0x20/0x80/0x2d、嵌套消息 id 2、常量 `509.11`（id 5）；wireless / compatibilityHints / includesWiredAddress 分支未逐字节展开 |
+| SRP `modulus_WZ` / `generator_WZ` | **高（实测）** | N = 768 字符十六进制串 @0x100206ed0（RFC 5054 3072-bit）；g = 静态 `[UInt8]` 唯一元素 `0x05` @0x10029f220 |
+| `AESCounterMode` 计数器派生 | 中 | `CCCrypt` ECB 单块 XOR 已逐指令证实；计数器 16 字节块由两个字段小端拼装（前 8 + 后 6 + 2 零），字段来源未 100% 坐实，暂按标准 CTR 实现 |
+| `PairingIntegerMath` | **高（指令级）** | 通过 `dlopen(NULL)` + `dlsym` 调用 `CCBigNum*` 私有符号；具体私有函数 ABI 未实测，本工程未移植 |
+
 | `/pair-setup`、`/pair-verify` 路由字面量 | 低 | 二进制中无该明文（仅 `/command` 与 `application/pairing+tlv8`），路由以 Swift 字符串常量在运行时构造，按协议语义描述 |
 | `ControlChannelCipher.nonce` 计数器端序 | 高 | `Data(bytes: &counter, count: 8)` 即小端 8 字节 + 4 个 0 |
 

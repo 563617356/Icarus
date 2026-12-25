@@ -80,37 +80,80 @@ enum AirPlayVideoPacketDecoder {
     }
 }
 
-/// `VideoFrameDecryptor.open(header:body:)` @0x10014556c：
-/// 要求 header 恰好 128 字节；`body = ciphertext ‖ tag(16)`；ChaChaPoly 解密时以整段 header 作为 AAD。
-/// 密钥来自 `KeySchedule.derive(sharedSecret:purpose: .videoOutput)`。
+/// `VideoFrameDecryptor`（`init(key:)` @0x1001454e0，`open(header:body:)` @0x10014556c）。
 ///
-/// 注：二进制中 nonce 由 header 内容派生后传入 `ChaChaPoly.Nonce(data:)`（0x100145a3c），
-/// 其 12 字节的具体拼装在首轮静态分析中未逐字节坐实，因此本实现要求调用方显式传入 nonce，
-/// 不在此处臆造推导规则。
-enum VideoFrameDecryptor {
-    static func open(header: Data, body: Data, key: Data, nonce: Data) throws -> Data {
-        guard header.count == AirPlayVideoPacketDecoder.headerLength else {
-            throw AirPlayVideoError.invalidHeaderLength(header.count)
+/// 结构体字段（`swift_meta` 反射元数据）：`key: SymmetricKey`、`counter: UInt64`、`invalidated: Bool`。
+///
+/// `open(header:body:)` 的逐指令语义：
+///
+/// 1. `invalidated == true` → 抛 `Failure.invalidated`（case 0）。
+/// 2. `header.count == 128` 且 `body.count >= 16`（`dropLast(16)` / `suffix(16)` 布局），
+///    否则抛 `Failure.malformed`（case 1）。
+/// 3. `counter == UInt64.max` → 抛 `Failure.malformed`（`cmn x9, #1; b.eq`，防回绕）。
+/// 4. nonce 构造（@0x100145788–0x100145a3c）：
+///    - 先取常量 `0x100217ac0` 的内联 `Data`（4 个零字节：字节 14 处 count=0x04）；
+///    - 再把 `counter` 的 8 字节内存表示（arm64 小端）转成 `Data` 并 `append(contentsOf:)`；
+///    - 结果 12 字节 = `00 00 00 00 ‖ counter_LE64` → `ChaChaPoly.Nonce(data:)`。
+/// 5. `ciphertext = body.dropLast(16)`、`tag = body.suffix(16)`；
+///    `ChaChaPoly.open(box, using: key, authenticating: header)`（整段 128 字节头作 AAD）。
+/// 6. 任一步（nonce / SealedBox / open）失败 → `invalidated = true` 后重抛原错误。
+/// 7. 成功 → `counter += 1`，返回明文。
+struct VideoFrameDecryptor {
+    enum Failure: Error, LocalizedError, Equatable {
+        case invalidated
+        case malformed
+
+        var errorDescription: String? {
+            switch self {
+            case .invalidated:
+                return "视频帧解密器已失效"
+            case .malformed:
+                return "视频帧头或包体格式不正确"
+            }
         }
-        guard body.count > AirPlayVideoPacketDecoder.tagLength else {
-            throw AirPlayVideoError.bodyTooShort(body.count)
-        }
-        guard key.count == 32 else {
-            throw ChannelCipherError.invalidKeySize(key.count)
-        }
-        let ciphertext = body.prefix(body.count - AirPlayVideoPacketDecoder.tagLength)
-        let tag = body.suffix(AirPlayVideoPacketDecoder.tagLength)
-        let chachaNonce: ChaChaPoly.Nonce
+    }
+
+    let key: SymmetricKey
+    private(set) var counter: UInt64
+    private(set) var invalidated: Bool
+
+    init(key: SymmetricKey) {
+        self.key = key
+        self.counter = 0
+        self.invalidated = false
+    }
+
+    /// 由 32 字节原始密钥构造（`SymmetricKey(data:)` 便捷入口）。
+    init(key: Data) {
+        self.init(key: SymmetricKey(data: key))
+    }
+
+    /// 由 `counter` 生成 12 字节 nonce：`00000000 ‖ counter_LE64`。
+    static func nonce(forCounter counter: UInt64) -> Data {
+        var nonce = Data([0, 0, 0, 0])
+        var le = counter.littleEndian
+        withUnsafeBytes(of: &le) { nonce.append(contentsOf: $0) }
+        return nonce
+    }
+
+    mutating func open(header: Data, body: Data) throws -> Data {
+        guard !invalidated else { throw Failure.invalidated }
+        guard header.count == AirPlayVideoPacketDecoder.headerLength else { throw Failure.malformed }
+        guard body.count >= AirPlayVideoPacketDecoder.tagLength else { throw Failure.malformed }
+        guard counter != UInt64.max else { throw Failure.malformed }
+
         do {
-            chachaNonce = try ChaChaPoly.Nonce(data: nonce)
-        } catch {
-            throw AirPlayVideoError.malformed("nonce 必须为 12 字节")
-        }
-        do {
+            let nonceData = Self.nonce(forCounter: counter)
+            let chachaNonce = try ChaChaPoly.Nonce(data: nonceData)
+            let ciphertext = body.dropLast(AirPlayVideoPacketDecoder.tagLength)
+            let tag = body.suffix(AirPlayVideoPacketDecoder.tagLength)
             let box = try ChaChaPoly.SealedBox(nonce: chachaNonce, ciphertext: ciphertext, tag: tag)
-            return try ChaChaPoly.open(box, using: SymmetricKey(data: key), authenticating: header)
+            let plaintext = try ChaChaPoly.open(box, using: key, authenticating: header)
+            counter &+= 1
+            return plaintext
         } catch {
-            throw AirPlayVideoError.authenticationFailed
+            invalidated = true
+            throw error
         }
     }
 }

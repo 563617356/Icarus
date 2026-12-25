@@ -15,28 +15,32 @@ struct AboutView: View {
                     • IAP2LinkParameters 解码/编码 + 握手状态机
                     • iAP2 控制消息 40 40 编解码 + 控制流解码器（上限 0x1FFFE）
                     • 已知控制消息 ID 目录（0x1D00/1D01/1D02/1D03/AA04/AA05/5000/5700/5701/4300/4301）
+                    • 0x5000 NowPlaying 订阅构造（两组属性 [0,1,4,6,12] / [0,2,7,16]）
+                    • 0x4300 CarPlay 可用性解析（参数 0/1 → wired/wireless，ID 去重与取值校验）
                     • TLV8 编解码（0xFF 续片合并 + 同类型重复检查）
                     • HKDF-SHA512 10 组密钥派生表（salt/info 全部来自二进制常量）
                     • ControlChannelCipher：ChaChaPoly 线帧 + 计数器 nonce
                     • PairingMessageCrypto：8 字符标签 nonce + 无 AAD 加解密
+                    • SRP-6a 3072 位群常量（N = RFC 5054 素数、g = 5，来自二进制字符串/静态数组）
+                    • AES-128-CTR（CCCrypt ECB 单块生成密钥流 + XOR；计数器拼装为中置信度）
                     • RTSP 请求解析 / 501 兜底响应
-                    • 视频包解码器（128B 头）与参数化 ChaChaPoly 解封
-                    • 音频 RTP 解析 + ChaChaPoly 解封/封装 + 防重放
+                    • 视频包解码器（128B 头）+ VideoFrameDecryptor（nonce = 00000000‖counter LE64，失败即 invalidated）
+                    • 音频 RTP 解析 + AudioPacketDecryptor/Sealer（8B nonceTail 尾随、AAD = header.dropFirst(4)、nonce 去重）
                     • HID 触摸报告 5 字节布局 + 完整报告描述符（36B 前缀 + X/Y + C0 C0）
                     • WiFi 模块：CurrentWiFiNetwork（CNCopyCurrentNetworkInfo("en0") 只读名称）
-                    • WiFi 模块：WiFiConfigurationValidation（名称 1–32B / 密码 8–64B）
+                    • WiFi 模块：WiFiConfigurationValidation（名称 1–32B / 密码 8–63B 或 64 位 hex）
                     • WiFi 模块：SavedWiFiArchive（JSON 归档 + 旧 [String:String] 迁移）
                     • WiFi 模块：WiFiConfigurationStore（钥匙串单条目 network-archive-v2）
                     • WiFi 模块：IAP2WiFiInformationExchange（0x5700/0x5701 状态机 + 明文擦除）
+                    • CoreAccessoriesProbe（+[ICPCoreAccessoriesProbe inspect] 1:1：框架加载探测 + 6 个诊断键）
                     """)
 
                     SectionTitle("未纳入（需要设备/私有框架或尚未逐字节坐实）")
                     CodeBlock("""
-                    • CoreAccessories 私有框架桥接（dlopen / NSClassFromString）
-                    • MFi SAP 认证（AES-128-CTR / 证书库）与 SRP-6a 完整大数模幂
-                    • 视频帧 nonce 的具体字节拼装（当前要求调用方显式提供 12 字节 nonce）
-                    • 识别上报 0x1D01 的参数树逐字段取值
-                    • 音频 RTP 解密 nonce 的精确构造规则
+                    • CoreAccessories 传输桥接（ACCTransportClient 实际连接/收发私有方法调用）
+                    • MFi SAP 完整响应（证书链/签名）与 SRP-6a 大数模幂（运行时 dlopen CCBigNum* 私有符号，未移植）
+                    • 0x1D01 识别上报的参数树逐字段取值（顶层 ID 已列出，组内字符串映射未逐一展开）
+                    • 0x4301 启动请求的 wireless / compatibilityHints / includesWiredAddress 分支逐字节展开
                     • 对端 iPhone 的真实 0x5701 响应 / 系统共享弹窗（需真机联调；本工程只做本地状态机与样例解析）
                     • CNCopyCurrentNetworkInfo 在缺少 wifi-info entitlement 的签名下可能返回 nil（需真机确认）
                     """)

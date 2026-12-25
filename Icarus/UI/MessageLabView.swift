@@ -34,6 +34,19 @@ struct MessageLabView: View {
                         .buttonStyle(.bordered)
                     }
 
+                    HStack(spacing: 8) {
+                        Button("0x5000 订阅") {
+                            hexInput = MessageLabView.nowPlayingSubscriptionHex
+                            run()
+                        }
+                        .buttonStyle(.bordered)
+                        Button("0x4300 可用性") {
+                            hexInput = MessageLabView.availabilitySampleHex
+                            run()
+                        }
+                        .buttonStyle(.bordered)
+                    }
+
                     Text(status)
                         .font(.footnote)
                         .foregroundColor(isError ? .red : .secondary)
@@ -96,6 +109,21 @@ struct MessageLabView: View {
             IAP2ControlParameter(identifier: 3, value: Data("demo-passphrase".utf8)),
         ]
         return messageHex(for: 0x5701, parameters: params)
+    }
+
+    /// 0x5000 订阅：由 `NowPlayingSubscription.request()` 现算出的真实编码。
+    static var nowPlayingSubscriptionHex: String {
+        guard let data = try? NowPlayingSubscription.request().encoded() else { return "" }
+        return Hex.encodeSpaced(data)
+    }
+
+    /// 0x4300 可用性：wired = true（参数 0 = 01）、wireless = false（参数 1 = 00）。
+    static var availabilitySampleHex: String {
+        let params = [
+            IAP2ControlParameter(identifier: 0, value: Data([0x01])),
+            IAP2ControlParameter(identifier: 1, value: Data([0x00])),
+        ]
+        return messageHex(for: 0x4300, parameters: params)
     }
 
     static func messageHex(for identifier: UInt16, parameters: [IAP2ControlParameter]) -> String {
