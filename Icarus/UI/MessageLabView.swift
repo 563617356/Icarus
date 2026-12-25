@@ -150,7 +150,14 @@ struct MessageLabView: View {
             let message = try IAP2ControlMessage.decode(Data(bytes))
             decoded = message
             isError = false
-            status = "解析成功：共 \(bytes.count) 字节，\(message.parameters.count) 个参数"
+            var detail = ""
+            if message.identifier == IAP2CarPlayStartup.availabilityIdentifier,
+               let availability = try? IAP2CarPlayStartup.availability(from: message) {
+                let wired = availability.wired.map { $0 ? "true" : "false" } ?? "nil"
+                let wireless = availability.wireless.map { $0 ? "true" : "false" } ?? "nil"
+                detail = " · wired=\(wired) wireless=\(wireless)"
+            }
+            status = "解析成功：共 \(bytes.count) 字节，\(message.parameters.count) 个参数" + detail
         } catch {
             decoded = nil
             isError = true

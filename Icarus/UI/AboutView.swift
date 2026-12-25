@@ -47,6 +47,13 @@ struct AboutView: View {
                     • CNCopyCurrentNetworkInfo 在缺少 wifi-info entitlement 的签名下可能返回 nil（需真机确认）
                     """)
 
+                    SectionTitle("SRP-6a 群参数（SRPGroup）")
+                    CodeBlock("N = \(SRPGroup.primeBitCount) bit / \(SRPGroup.primeByteCount) 字节（\(SRPGroup.primeHex.count) 个十六进制字符）\n"
+                              + "  \(SRPGroup.primeHex.prefix(32))…\n"
+                              + "  …\(SRPGroup.primeHex.suffix(32))\n"
+                              + "g = \(SRPGroup.generator)\n"
+                              + "来源：modulus_WZ @0x100079318 ← __cstring 0x100206ed0；generator_WZ @0x100079734 ← 静态 [UInt8] @0x10029f200")
+
                     SectionTitle("逆向依据")
                     Text("全部规格来自对 iCarry-0.1.0-beta.1-193.ipa 的静态分析：Mach-O 解析、Swift 类型字段元数据还原、1,150 个函数的 ARM64 反汇编核对。仓库 docs 目录附带协议规格摘要，详细报告见上游逆向工作区。")
                         .font(.footnote)
