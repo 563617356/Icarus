@@ -392,7 +392,10 @@ state: awaitingRequest(0) → awaitingResult(1) → accepted(2) / rejected(3)
 
 ### 6.2 CarPlay 启动（`IAP2CarPlayStartup`）
 
-- `request(address:port:deviceIdentifier:wireless:compatibilityHints:receiverPublicKey:…)` @0x10009dcfc → 构造 identifier `0x4301` 的控制消息；房间/车辆标识等由 `RemoteReceiverEndpoint{name, address, port, deviceIdentifier, controlDescriptor}` 提供；
+- `request(address:port:deviceIdentifier:wireless:compatibilityHints:receiverPublicKey:includesWiredAddress:)` @0x10009dcfc → 构造 identifier `0x4301` 的控制消息；房间/车辆标识等由 `RemoteReceiverEndpoint{name, address, port, deviceIdentifier, controlDescriptor}` 提供；
+  - 地址处理：`split(separator: "%", maxSplits: 1)` 截断 zone 后缀，再依次尝试 `IPv6Address(string:)`（排除 `::1` / `::`）与 `IPv4Address(string:)`（`rawValue` 逐字节十进制 `joined(separator: ".")`，排除 `0.0.0.0`）；失败抛 `invalidEndpoint`；
+  - 参数：无线分支 `id0 = text(networkName, ≤0x20)`、可选 `id1 = text(passphrase, ≤0x80)`；有线分支 `id2 = Data([00, 00, portHi, portLo])`；`compatibilityHints` 存在时 `id2 = Data([channel])`、`id4 = Data([securityType])`，否则 `id4 = receiverPublicKey`；`id3 = text(deviceIdentifier, ≤0x2d)`；`id5 = Data("509.11".utf8)`；`includesWiredAddress` 为真时追加 `id1 = IAP2ControlMessage(identifier: 0, …).encoded().dropFirst(6)`；
+- `IAP2IdentificationProfile.targeting(_:)` @0x1000a7440 → 返回 `accessoryName = endpoint.name` 的档案副本（其余字段不变），结果由 `EndpointSession.start` @0x100110fc4 使用；
 - `availability(from: IAP2ControlMessage)` @0x1000a0998 → 解析 identifier `0x4300`，产出 `Availability{wired: Bool?, wireless: Bool?}`（`CodingKeys: wired, wireless`）；
 - `WirelessCompatibilityHints{channel: UInt8, securityType: UInt8}`，构造 `init(channel:securityType:)` @0x1000a19d0；
 - 失败：`invalidEndpoint / malformedAvailability`。
@@ -555,9 +558,10 @@ payload: 跳过 CSRC/扩展/裁剪 padding 后的剩余
 |---|---|---|
 | 帧格式、校验、控制消息 TLV、WiFi 参数 ID、视频头布局、RTP 解析、TLV8、nonce 构造、HKDF 常量、ChaChaPoly 帧式 | **高（指令级证实）** | 逐条 `mov/ldr/strb` 与调用目标核对 |
 | `0x1D01` 参数树逐字段取值 | **高（逐指令）** | 13 基础参数（含 6/7 能力字节列表全部静态 `[UInt8]` 对象实测）、3 个嵌套组 0x10/0x11/0x18 逐子参数、文本 = UTF‑8+NUL、蓝牙地址 6×2 hex |
-| `IAP2Identification.receive` 状态机 | **高（逐指令）** | 认证前置 / 0x1D00→0x1D01+awaitingResult / 0x1D02→accepted（0 参数）/ 0x1D03→rejected（值必须空 Data + ID 集合去重）/ 其它→unexpectedMessage；四条错误文案逐字节一致；`targeting(endpoint)` 仍未实现 |
+| `IAP2Identification.receive` 状态机 | **高（逐指令）** | 认证前置 / 0x1D00→0x1D01+awaitingResult / 0x1D02→accepted（0 参数）/ 0x1D03→rejected（值必须空 Data + ID 集合去重）/ 其它→unexpectedMessage；四条错误文案逐字节一致 |
+| `IAP2IdentificationProfile.targeting` | **高（逐指令）** | @0x1000a7440 63 条指令：复制自身 0x38B，仅把 0x10 偏移的 `accessoryName` 换成 `endpoint.name`；`RemoteReceiverEndpoint` 仅读首字段 |
 | `0x5000` 两个分组的 attribute ID 列表 | **高（实测）** | 静态对象字节直读：组 0 `[0,1,4,6,12]`（@0x1002a0538）、组 1 `[0,2,7,16]`（@0x1002a0570）；组值 = 嵌套 `encoded().dropFirst(6)` |
-| `0x4301` 启动请求各参数 ID | 中 | 已核实顶层 id 0/1/2/3/4/5 与 `text(maximum:)` 的 0x20/0x80/0x2d、嵌套消息 id 2、常量 `509.11`（id 5）；wireless / compatibilityHints / includesWiredAddress 分支未逐字节展开 |
+| `0x4301` 启动请求各参数 | 高（逐指令 + 静态常量） | 地址 %zone 截断 / IPv4·IPv6 校验；id0 text ≤0x20、id1 text ≤0x80 或嵌套消息 `encoded().dropFirst(6)`、id2 端口 `[00,00,hi,lo]`（const count=4 @0x10021a390）或 channel 1B、id3 text ≤0x2d、id4 securityType 1B 或 receiverPublicKey、id5 常量 `"509.11"`；`text()` 校验 ≤maximum、无 NUL、追加 `0x00` |
 | SRP `modulus_WZ` / `generator_WZ` | **高（实测）** | N = 768 字符十六进制串 @0x100206ed0（RFC 5054 3072-bit）；g = 静态 `[UInt8]` 唯一元素 `0x05` @0x10029f220 |
 | `AESCounterMode` 计数器派生 | 中 | `CCCrypt` ECB 单块 XOR 已逐指令证实；计数器 16 字节块由两个字段小端拼装（前 8 + 后 6 + 2 零），字段来源未 100% 坐实，暂按标准 CTR 实现 |
 | `PairingIntegerMath` | **高（指令级）** | 通过 `dlopen(NULL)` + `dlsym` 调用 `CCBigNum*` 私有符号；具体私有函数 ABI 未实测，本工程未移植 |

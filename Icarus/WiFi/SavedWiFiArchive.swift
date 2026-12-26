@@ -4,6 +4,13 @@ import Foundation
 struct WiFiNetworkCredentials: Equatable {
     var name: String
     var passphrase: String?
+
+    /// 原版二进制里的字段名是 `networkName`（`swift_meta.txt`：`WiFiNetworkCredentials fields(2): networkName, passphrase`）。
+    /// 这里保留既有存储属性 `name`（多处调用点已使用），用计算属性做同名映射。
+    var networkName: String {
+        get { name }
+        set { name = newValue }
+    }
 }
 
 /// 钥匙串里保存的 Wi‑Fi 归档（整个归档序列化为一个 JSON `Data`）。

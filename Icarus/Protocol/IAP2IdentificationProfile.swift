@@ -165,6 +165,27 @@ struct IAP2IdentificationProfile: Equatable {
 
     // MARK: 消息构造
 
+    /// `targeting(_ endpoint: RemoteReceiverEndpoint) -> IAP2IdentificationProfile` @0x1000a7440。
+    ///
+    /// 逐指令还原（63 条指令，返回 0x38 字节结构）：
+    /// - 参数 `x0` 指向 `RemoteReceiverEndpoint`，只读取其前 16 字节 = `name`（`ldr q0,[x0]` @0x1000a7480）；
+    /// - 把 `self` 的 6 个字段按值复制（`ldp q1,q0,[x20]` 取 serialNumber/accessoryName、
+    ///   `ldr x8,[x20,#0x20]` 取 3 个 Bool、`ldur q0,[x20,#0x28]` 取 bluetoothIdentifier，
+    ///   经 `IAP2IdentificationProfile.WOc` @0x100024ab4 做值见证拷贝）；
+    /// - 唯一改动：**把偏移 0x10 的 `accessoryName` 替换成 `endpoint.name`**
+    ///   （`ldr q0,[sp,#0x70]; str q0,[sp,#0x50]` → `stp q0,q1,[x22,#0x10]` → `stp q0,q1,[x19]`）；
+    /// - 其余字段（`serialNumber` @0x00、三个 Bool @0x20–0x22、`bluetoothIdentifier` @0x28）保持原值
+    ///   （`ldp q0,q1,[x22,#0x10]; stp q0,q1,[x19]`、`ldr q0,[x22,#0x30]; str q0,[x19,#0x20]`、
+    ///   `ldr x8,[sp,#0xd0]; str x8,[x19,#0x30]`）。
+    ///
+    /// 调用点：`EndpointSession.start` @0x100110fc4（0x38 字节结果存入会话的 profile 槽位）。
+    /// 语义：给某个对端生成一份「以对端名称作为展示名（accessoryName）」的识别档案副本，供定向识别/调试。
+    func targeting(_ endpoint: RemoteReceiverEndpoint) -> IAP2IdentificationProfile {
+        var targeted = self
+        targeted.accessoryName = endpoint.name
+        return targeted
+    }
+
     /// `IAP2IdentificationProfile.message() -> IAP2ControlMessage` @0x1000a7538（抛出 `Failure.invalidProfile`）。
     ///
     /// 顶层 `IAP2ControlMessage(identifier: 0x1D01, parameters:)`，参数按构建顺序：

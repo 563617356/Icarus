@@ -5,6 +5,7 @@ struct MessageLabView: View {
     @State private var decoded: IAP2ControlMessage?
     @State private var status: String = "点击「解析」拆分 40 40 控制消息"
     @State private var identificationStatus: String = "识别状态机：0x1D00 请求 → 0x1D01 上报 → 0x1D02 接受 / 0x1D03 拒绝"
+    @State private var endpointStatus: String = "targeting：复制识别档案并把 accessoryName 替换为 endpoint.name"
     @State private var isError = false
 
     var body: some View {
@@ -60,7 +61,21 @@ struct MessageLabView: View {
                             .buttonStyle(.bordered)
                     }
 
+                    HStack(spacing: 8) {
+                        Button("0x4301 启动请求") {
+                            hexInput = MessageLabView.startupSampleHex
+                            run()
+                        }
+                        .buttonStyle(.bordered)
+                        Button("targeting 演示") { runTargeting() }
+                            .buttonStyle(.bordered)
+                    }
+
                     Text(identificationStatus)
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+
+                    Text(endpointStatus)
                         .font(.footnote)
                         .foregroundColor(.secondary)
 
@@ -162,6 +177,37 @@ struct MessageLabView: View {
         let message = IAP2ControlMessage(identifier: identifier, parameters: parameters)
         guard let data = try? message.encoded() else { return "" }
         return Hex.encodeSpaced(data)
+    }
+
+    /// 0x4301 启动请求：无线 + compatibilityHints + includesWiredAddress 分支的现算编码。
+    static var startupSampleHex: String {
+        let credentials = WiFiNetworkCredentials(name: "IcarusCar", passphrase: "icarplay-demo")
+        let message = try? IAP2CarPlayStartup.request(
+            address: "192.168.5.188",
+            port: 7000,
+            deviceIdentifier: "AA:BB:CC:DD:EE:FF",
+            wireless: credentials,
+            compatibilityHints: IAP2CarPlayStartup.WirelessCompatibilityHints(channel: 6, securityType: 4),
+            receiverPublicKey: nil,
+            includesWiredAddress: true
+        )
+        guard let message, let data = try? message.encoded() else { return "" }
+        return Hex.encodeSpaced(data)
+    }
+
+    /// `IAP2IdentificationProfile.targeting(_:)` 演示（@0x1000a7440）。
+    private func runTargeting() {
+        let endpoint = RemoteReceiverEndpoint(
+            name: "客厅 Apple TV",
+            address: "192.168.5.20",
+            port: 7000,
+            deviceIdentifier: "aa:bb:cc:dd:ee:ff",
+            controlDescriptor: PeerControlDescriptor(port: 7001, fingerprint: "ZGV2")
+        )
+        let base = IAP2IdentificationProfile(serialNumber: "IC24-0001", accessoryName: "Icarus")
+        let targeted = base.targeting(endpoint)
+        let changed = targeted.accessoryName == endpoint.name && targeted.serialNumber == base.serialNumber
+        endpointStatus = "targeting：accessoryName \"\(base.accessoryName)\" → \"\(targeted.accessoryName)\"，serialNumber 保留=\(changed)"
     }
 
     static func ascii(_ data: Data) -> String {

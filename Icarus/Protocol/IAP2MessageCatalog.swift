@@ -33,7 +33,7 @@ enum IAP2MessageCatalog {
         IAP2MessageInfo(identifier: 0x4300, name: "CarPlayAvailability", direction: "配件 → 主机",
                         note: "通告 CarPlay 可用性。参数 ID 不可重复；参数 0 = wired、参数 1 = wireless（各 1 字节 0/1，缺失为 nil；>1 → malformedAvailability）。"),
         IAP2MessageInfo(identifier: 0x4301, name: "CarPlayStartupRequest", direction: "主机 → 配件",
-                        note: "CarPlay 启动请求。已核实参数：0 地址（text ≤32B）、1 文本（≤128B）、2 嵌套消息、3 deviceIdentifier（≤45B）、4 receiverPublicKey、5 常量 \"509.11\"。"),
+                        note: "CarPlay 启动请求。地址先去 %zone 并做 IPv4/IPv6 校验；无线分支 id0=网络名（≤32B）、id1=口令（≤128B）；有线分支 id2=端口 00 00 HI LO；hints 存在时 id2=channel、id4=securityType（各 1B），否则 id4=receiverPublicKey；id3=deviceIdentifier（≤45B）；id5=常量 \"509.11\"；includesWiredAddress 时附加 id1=嵌套消息 encoded().dropFirst(6)。"),
     ]
 
     static func info(for identifier: UInt16) -> IAP2MessageInfo? {
@@ -62,11 +62,11 @@ enum IAP2MessageCatalog {
             }
         case 0x4301:
             switch parameter {
-            case 0: return "地址（≤32B）"
-            case 1: return "文本（≤128B）"
-            case 2: return "嵌套控制消息"
-            case 3: return "deviceIdentifier（≤45B）"
-            case 4: return "receiverPublicKey"
+            case 0: return "网络名/地址（text ≤0x20）"
+            case 1: return "口令（text ≤0x80）或嵌套消息 dropFirst(6)"
+            case 2: return "端口 00 00 HI LO 或 channel（1B）"
+            case 3: return "deviceIdentifier（text ≤0x2d）"
+            case 4: return "receiverPublicKey 或 securityType（1B）"
             case 5: return "常量 \"509.11\""
             default: return nil
             }
