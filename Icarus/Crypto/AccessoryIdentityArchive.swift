@@ -1,7 +1,6 @@
 import Foundation
 
-/// `AccessoryIdentityArchive`：MFi 配件身份的离线归档（证书 + 私钥），
-/// 以及 `OfflineAccessoryIdentity.ValidationError` 的 6 个 case。
+/// `AccessoryIdentityArchive`：MFi 配件身份的离线归档（证书 + 私钥）。
 ///
 /// 反汇编依据：
 /// - 字段（`swift_meta` 与内存布局一致）：`version: Int` @0、`privateKeyDER: Data` @0x08、
@@ -15,29 +14,12 @@ import Foundation
 ///   是 → `PropertyListDecoder.decode`，否 → `JSONDecoder.decode`；
 /// - `validated()` @0x100051b90：`version == 1`；`privateKeyDER` 非空且 ≤ 0x1000（4 KiB）；
 ///   `validationLeafDER` 非空且 ≤ 0x4000（16 KiB）；否则 `invalidContainerSize`；
-///   通过后交 `OfflineAccessoryIdentity(privateKeyDER:certificatePKCS7:validationLeafDER:)` @0x100054504
-///   做 SecKey/SecCertificate 级校验与私钥-叶证书匹配（该初始化依赖 Security 框架，本工程未移植）。
+///   通过后调用 `OfflineAccessoryIdentity(privateKeyDER:certificatePKCS7:validationLeafDER:)` @0x100054504
+///   做 SecKey/SecCertificate 级校验并**返回 `OfflineAccessoryIdentity`**（mangled:
+///   `validated() throws -> OfflineAccessoryIdentity`）。
 struct AccessoryIdentityArchive: Codable, Equatable {
-    /// `OfflineAccessoryIdentity.ValidationError`（case 顺序 = tag 值）。
-    enum ValidationError: Error, LocalizedError, Equatable {
-        case invalidPrivateKey
-        case invalidCertificate
-        case certificateKeyMismatch
-        case invalidContainerSize
-        case invalidChallenge
-        case signingFailed
-
-        var errorDescription: String? {
-            switch self {
-            case .invalidPrivateKey: return "配件身份私钥无效"
-            case .invalidCertificate: return "配件身份证书无效"
-            case .certificateKeyMismatch: return "配件身份私钥与证书不匹配"
-            case .invalidContainerSize: return "配件身份容器尺寸或版本非法"
-            case .invalidChallenge: return "配件身份挑战值非法"
-            case .signingFailed: return "配件身份签名失败"
-            }
-        }
-    }
+    /// 二进制中该错误类型定义在 `OfflineAccessoryIdentity.ValidationError`；保留同名别名便于旧调用点引用。
+    typealias ValidationError = OfflineAccessoryIdentity.ValidationError
 
     static let currentVersion = 1
     static let maximumContainerBytes = 0x20000
@@ -78,10 +60,9 @@ struct AccessoryIdentityArchive: Codable, Equatable {
         return try JSONDecoder().decode(AccessoryIdentityArchive.self, from: data)
     }
 
-    /// 归档自检 @0x100051b90（到 `OfflineAccessoryIdentity.init` 调用前为止的检查）。
-    /// 返回 `self` 便于链式使用；`OfflineAccessoryIdentity` 的密钥/证书校验未移植。
-    @discardableResult
-    func validated() throws -> AccessoryIdentityArchive {
+    /// 归档自检 + 构造离线身份 @0x100051b90。
+    /// 校验通过后返回 `OfflineAccessoryIdentity`（P256 私钥 / 叶证书公钥一致性校验 + SecKey 生成）。
+    func validated() throws -> OfflineAccessoryIdentity {
         guard version == Self.currentVersion else {
             throw ValidationError.invalidContainerSize
         }
@@ -91,6 +72,10 @@ struct AccessoryIdentityArchive: Codable, Equatable {
         guard !validationLeafDER.isEmpty, validationLeafDER.count <= Self.maximumValidationLeafBytes else {
             throw ValidationError.invalidContainerSize
         }
-        return self
+        return try OfflineAccessoryIdentity(
+            privateKeyDER: privateKeyDER,
+            certificatePKCS7: certificatePKCS7,
+            validationLeafDER: validationLeafDER
+        )
     }
 }

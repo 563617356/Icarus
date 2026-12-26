@@ -38,12 +38,15 @@ struct AboutView: View {
                     • WiFi 模块：IAP2WiFiInformationExchange（0x5700/0x5701 状态机 + 明文擦除）
                     • CoreAccessoriesProbe（+[ICPCoreAccessoriesProbe inspect] 1:1：框架加载探测 + 6 个诊断键）
                     • AccessoryIdentityArchive（4 字段 Codable，二进制 plist 编码 / bplist00·JSON 双解码 / 版本与尺寸自检）
+                    • MFi SAP 桥接：MfiSapAuthSetup.response(to:identity:privateKey:)（33B 请求校验、Curve25519 ECDH、SHA256(serverPub‖clientPub)、certificateData ≤ 0xfa00、signChallenge 64B、SHA1("AES-KEY"/"AES-IV"‖ss).prefix(16) + AES-128-CTR、body = serverPub‖BE32(cert)‖cert‖BE32(encSig)‖encSig）
+                    • MfiSapSession（actor：identityFactory / result / handled；handle 成功 → "mfiResponseSent"/200/close=false，失败 → "mfiFailed"/500/close=true；finish 重置）
+                    • OfflineAccessoryIdentity（P256 DER 私钥、SecCertificate 叶证书公钥一致性校验、SecKeyCreateWithData、SecKeyCreateSignature × kSecKeyAlgorithmECDSASignatureDigestX962SHA256 → DER→raw 64B）+ AccessoryIdentityProvider 协议；AccessoryIdentityArchive.validated() 返回 OfflineAccessoryIdentity
                     """)
 
                     SectionTitle("未纳入（需要设备/私有框架或尚未逐字节坐实）")
                     CodeBlock("""
                     • CoreAccessories 传输桥接（ACCTransportClient 实际连接/收发私有方法调用）
-                    • MFi SAP 完整响应（证书链/签名）、OfflineAccessoryIdentity（SecKey/SecCertificate 校验与签名）
+                    • PairingSession 主体状态机（setup / verify / auth-setup 路由与 TLV 分派；目前仅重建 Reply 与 PairingControlKeys）
                     • SRP-6a 大数模幂（原版运行时 dlopen/dlsym 调 CoreCrypto CCBigNum* 私有符号，未移植；群常量已固化）
                     • 对端 iPhone 的真实 0x5701 响应 / 系统共享弹窗（需真机联调；本工程只做本地状态机与样例解析）
                     • CNCopyCurrentNetworkInfo 在缺少 wifi-info entitlement 的签名下可能返回 nil（需真机确认）

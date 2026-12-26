@@ -308,9 +308,29 @@ mov  w9,#-0x59 ; sub w8,w9,w8 ; strb w8,[x0,#0x28]   → 头校验
 
 ### 4.5 MFi 配件认证（`MfiSapAuthSetup` / `MfiSapSession`）
 
-- `MfiSapSession{identityFactory, result, handled}`，`MfiSapAuthSetup.Result{body, sharedSecret, encryptionMode}`；
+- `MfiSapSession`（actor）：`identityFactory: (() throws -> AccessoryIdentityProvider)?` @0x70、`result: MfiSapAuthSetup.Result?` @0x80、`handled: Bool` @0xa1；
+  - `init(identityFactory:)` @0x100068a68：保存闭包，`result = nil`，`handled = false`；
+  - `handle(_ data:) -> PairingSession.Reply?` @0x100068ac4：`handled` 已真或 `identityFactory == nil` → `nil`（不改状态）；否则先置 `handled = true`，`try identityFactory()` → 生成临时 `Curve25519.KeyAgreement.PrivateKey()` → `try MfiSapAuthSetup.response(to: data, identity:, privateKey:)`；
+    - 成功：存 `result`，返回 `Reply(body: result.body, phase: "mfiResponseSent", close: false, controlKeys: nil, statusCode: 200, contentType: "application/octet-stream")`；
+    - 失败（factory 或 response 抛错）：`result = nil`，返回 `Reply(body: Data(), phase: "mfiFailed", close: true, controlKeys: nil, statusCode: 500, contentType: "application/octet-stream")`；
+  - `finish()` @0x100068e8c：`result = nil`，`handled = true`；
+- `MfiSapAuthSetup.Result{body, sharedSecret, encryptionMode}`，`Failure{malformedRequest(tag 0), invalidIdentity(tag 1)}`；
+- `response(to request: Data, identity: AccessoryIdentityProvider, privateKey: Curve25519.KeyAgreement.PrivateKey) throws -> Result` @0x100066d10：
+  1. `request.count == 0x21` 且首字节 ∈ `{0x01, 0x02, 0x10}`（掩码 `1 << b & 0x10006`，bit 1/2/16），否则 `Failure.malformedRequest`；
+  2. `dropFirst(1)` 的 32 字节 → `Curve25519.KeyAgreement.PublicKey(rawRepresentation:)`（抛错透传）→ `privateKey.sharedSecretFromKeyAgreement(with:)` → `withUnsafeBytes` 取 32 字节原始 `sharedSecret`；
+  3. `privateKey.publicKey.rawRepresentation` → `serverPub`（32 字节）；
+  4. `message = serverPub ‖ clientPub`（64 字节），`digest = SHA256(message)`（32 字节）；
+  5. `try identity.certificateData()` → 长度 `> 0xfa00` → `Failure.invalidIdentity`；
+  6. `try identity.signChallenge(digest)` → 长度必须 `== 0x40`（64 字节 raw r‖s），否则 `Failure.invalidIdentity`；
+  7. `key = SHA1("AES-KEY" ‖ sharedSecret).prefix(16)`、`iv = SHA1("AES-IV" ‖ sharedSecret).prefix(16)`（内联小字符串 `movk` 拼出），`AESCounterMode.transform(signature, key:, iv:)` → `encryptedSig`；
+  8. `body = serverPub ‖ BE32(cert.count) ‖ cert ‖ BE32(encryptedSig.count) ‖ encryptedSig`（`BE32` = `lengthL_` @0x10006841c：`lsr #24/#16/#8` 逐字节写出）；
+  9. 返回 `Result{body, sharedSecret, encryptionMode: 请求首字节}`；
+- `AccessoryIdentityProvider` 协议：`certificateData() throws -> Data`、`signChallenge(_:) throws -> Data`（witness table @0x1002834a8，方法在 +8 / +0x10）；
+- `OfflineAccessoryIdentity{privateKey: SecKey, container: Data}`：
+  - `init(privateKeyDER:certificatePKCS7:validationLeafDER:)` @0x100054504：`certificatePKCS7` 非空且 `< 0x10000`（→ `invalidContainerSize` tag 3）；`P256.Signing.PrivateKey(derRepresentation:)`（失败 → `invalidPrivateKey` tag 0）；`SecCertificateCreateWithData` / `SecCertificateCopyKey` / `SecKeyCopyExternalRepresentation` 取出叶证书公钥（失败 → `invalidCertificate` tag 1），与 `privateKey.publicKey.x963Representation` 比较不等 → `certificateKeyMismatch` tag 2；`SecKeyCreateWithData(privateKey.x963Representation, [kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeyClass: kSecAttrKeyClassPrivate, kSecAttrKeySizeInBits: 256], nil)`（失败 → `invalidPrivateKey`）；`container = certificatePKCS7`；
+  - `certificateData()` 返回 `container`；`signChallenge(_:)` @0x100054c88：`challenge.count == 32`（否则 `invalidChallenge` tag 4）→ `SecKeyCreateSignature(privateKey, kSecKeyAlgorithmECDSASignatureDigestX962SHA256, challenge, nil)`（失败 → `signingFailed` tag 5）→ `ECDSASignature(derRepresentation:)` → `rawRepresentation`（64 字节）；
+- 使用 `AccessoryIdentityArchive{version, privateKeyDER, certificatePKCS7, validationLeafDER}`（`validated()` @0x100051b90 返回 `OfflineAccessoryIdentity`），本地密钥库 `dev.icarry.accessory-identity.v1`；
 - 状态：`awaitingChallenge → awaitingCertificate → awaitingResult → succeeded / rejected`（`IAP2Authentication.State` 同构：`awaitingCertificate / awaitingChallenge / awaitingResult / succeeded / rejected`）；
-- 使用 `AccessoryIdentityProvider`（`AccessoryIdentityArchive{version, privateKeyDER, certificatePKCS7, validationLeafDER}`，本地密钥库 `dev.icarry.accessory-identity.v1`）；
 - **AES-128-CTR**（`AESCounterMode.transform(_:key:iv:)` @0x100063890）：
   - 每 16 字节块把计数器拼成 16 字节块（`counter_LE` 写入块首 8 字节），调用
     `CCCrypt(kCCEncrypt=0, kCCAlgorithmAES=0, kCCOptionECBMode=2, key, keyLen=16, iv=NULL, in=block, 16, out, 16, &moved)`；
