@@ -133,8 +133,8 @@ struct CipherLabView: View {
             lines.append("  encSig    = " + Hex.encode(reply.body.suffix(encLen)))
 
             // 独立复算：由 serverPub 与客户端临时私钥重建 sharedSecret，解出 64 字节签名并验摘要
-            if let serverKey = try? Curve25519.KeyAgreement.PublicKey(rawRepresentation: serverPub) {
-                let shared = clientKey.sharedSecretFromKeyAgreement(with: serverKey)
+            if let serverKey = try? Curve25519.KeyAgreement.PublicKey(rawRepresentation: serverPub),
+               let shared = try? clientKey.sharedSecretFromKeyAgreement(with: serverKey) {
                 let sharedData = shared.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Data in Data(Array(raw)) }
                 let key = MfiSapAuthSetup.deriveAESField(label: MfiSapAuthSetup.aesKeyLabel, sharedSecret: sharedData)
                 let iv = MfiSapAuthSetup.deriveAESField(label: MfiSapAuthSetup.aesIVLabel, sharedSecret: sharedData)

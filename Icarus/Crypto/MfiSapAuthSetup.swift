@@ -71,7 +71,7 @@ enum MfiSapAuthSetup {
         let clientPublicKeyData = request.dropFirst(1)
         let clientPublicKey = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: clientPublicKeyData)
 
-        let sharedSecret = privateKey.sharedSecretFromKeyAgreement(with: clientPublicKey)
+        let sharedSecret = try privateKey.sharedSecretFromKeyAgreement(with: clientPublicKey)
         let sharedSecretData = sharedSecret.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Data in
             Data(Array(raw))
         }
